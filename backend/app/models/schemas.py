@@ -1,0 +1,231 @@
+"""Pydantic request and response schemas for CyberShield AI API v1."""
+
+from enum import Enum
+
+from pydantic import BaseModel, Field, field_validator
+
+MAX_MESSAGE_LENGTH = 5000
+MAX_INCIDENT_DETAILS_LENGTH = 2000
+
+
+class RiskLevel(str, Enum):
+    """Risk severity classification for message and screenshot analysis."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class SeverityLevel(str, Enum):
+    """Severity guidance level for emergency and incident responses."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class EmergencyCategory(str, Enum):
+    """Supported cybercrime emergency assistance categories."""
+
+    FINANCIAL_FRAUD = "financial_fraud"
+    PHISHING = "phishing"
+    OTP_SHARED = "otp_shared"
+    ACCOUNT_HACKED = "account_hacked"
+    IDENTITY_THEFT = "identity_theft"
+    ONLINE_SHOPPING_SCAM = "online_shopping_scam"
+    CYBERBULLYING = "cyberbullying"
+    SUSPICIOUS_APP = "suspicious_app"
+
+
+class IncidentType(str, Enum):
+    """Supported user incident situations for 'What If I Already Clicked?'."""
+
+    CLICKED_LINK = "clicked_link"
+    ENTERED_PERSONAL_INFO = "entered_personal_info"
+    SHARED_PASSWORD = "shared_password"
+    SHARED_OTP = "shared_otp"
+    SHARED_BANK_DETAILS = "shared_bank_details"
+    DOWNLOADED_FILE = "downloaded_file"
+    DOWNLOADED_APP = "downloaded_app"
+    GRANTED_REMOTE_ACCESS = "granted_remote_access"
+    TRANSFERRED_MONEY = "transferred_money"
+    UNSURE = "unsure"
+
+
+class OfficialResource(BaseModel):
+    """Verified official cybercrime reporting resource."""
+
+    name: str
+    resource_type: str = Field(..., description="helpline or portal")
+    value: str = Field(..., description="Official helpline number or URL")
+    description: str
+    verified: bool = True
+
+
+class MessageAnalysisRequest(BaseModel):
+    """Request payload for scam message analysis."""
+
+    message: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_MESSAGE_LENGTH,
+        description="Suspicious SMS, WhatsApp, email, job offer, or URL text.",
+    )
+
+    @field_validator("message")
+    @classmethod
+    def validate_non_blank_message(cls, value: str) -> str:
+        """Trim surrounding whitespace and reject blank-only messages."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Message text must not be empty or whitespace only.")
+        return cleaned
+
+
+class AnalysisProvider(str, Enum):
+    """Engine that produced a scam analysis result."""
+
+    GEMINI = "gemini"
+    RULE_BASED = "rule_based"
+
+
+class ScamAnalysisResult(BaseModel):
+    """Normalized output returned by the centralized AI analysis service."""
+
+    risk_level: RiskLevel
+    risk_score: int = Field(..., ge=0, le=100)
+    suspicious_indicators: list[str]
+    explanation: str = Field(..., min_length=1)
+    recommended_actions: list[str]
+    analysis_provider: AnalysisProvider
+    is_fallback: bool
+    disclaimer: str
+
+
+class MessageAnalysisResponse(BaseModel):
+    """Response payload for scam message analysis."""
+
+    success: bool = True
+    is_placeholder: bool = Field(
+        default=False,
+        description="True only when response is a placeholder without analysis.",
+    )
+    risk_level: RiskLevel
+    risk_score: int = Field(..., ge=0, le=100)
+    suspicious_indicators: list[str]
+    explanation: str
+    recommended_actions: list[str]
+    analysis_provider: AnalysisProvider
+    is_fallback: bool
+    disclaimer: str
+
+
+class ScreenshotAnalysisResponse(BaseModel):
+    """Response payload for screenshot-based scam detection."""
+
+    success: bool = True
+    is_placeholder: bool = Field(
+        default=False,
+        description="True only when response is a placeholder without OCR/AI analysis.",
+    )
+    filename: str
+    content_type: str
+    file_size_bytes: int = Field(..., ge=1)
+    extracted_text: str
+    risk_level: RiskLevel | None = Field(
+        default=None,
+        description="Null when no readable text could be extracted for analysis.",
+    )
+    risk_score: int | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="Null when no readable text could be extracted for analysis.",
+    )
+    suspicious_indicators: list[str]
+    explanation: str
+    recommended_actions: list[str]
+    analysis_provider: AnalysisProvider | None = Field(
+        default=None,
+        description="Null when AI analysis did not run (e.g., no readable text).",
+    )
+    is_fallback: bool = False
+    disclaimer: str
+
+
+class EmergencyAssistanceResponse(BaseModel):
+    """Response payload for emergency cybercrime assistance."""
+
+    success: bool = True
+    category: EmergencyCategory
+    title: str
+    severity: SeverityLevel
+    immediate_actions: list[str]
+    recommended_actions: list[str]
+    official_contacts: list[OfficialResource]
+    official_resources: list[OfficialResource]
+    disclaimer: str
+
+
+class IncidentHelpRequest(BaseModel):
+    """Request payload for 'What If I Already Clicked?' guidance.
+
+    All fields are optional so users can seek help even with incomplete details.
+    Do not submit passwords, OTPs, PINs, CVVs, or full card numbers.
+    """
+
+    incident_type: IncidentType | None = Field(
+        default=None,
+        description="Action performed after clicking a suspicious link, if known.",
+    )
+    details: str | None = Field(
+        default=None,
+        max_length=MAX_INCIDENT_DETAILS_LENGTH,
+        description="Optional short description (do not include passwords, OTPs, PINs, or card numbers).",
+    )
+    money_lost: bool = Field(
+        default=False,
+        description="Set to true if any money was transferred or deducted.",
+    )
+    entered_credentials: bool = Field(
+        default=False,
+        description="Set to true if passwords, PINs, or login credentials were entered.",
+    )
+    entered_sensitive_info: bool = Field(
+        default=False,
+        description="Set to true if phone number, ID, or personal information was entered.",
+    )
+    downloaded_or_installed_app: bool = Field(
+        default=False,
+        description="Set to true if a suspicious file or app/APK was downloaded or installed.",
+    )
+    granted_remote_access: bool = Field(
+        default=False,
+        description="Set to true if screen-sharing or remote-access permissions were granted.",
+    )
+
+    @field_validator("details")
+    @classmethod
+    def clean_details(cls, value: str | None) -> str | None:
+        """Trim optional details; convert whitespace-only text to None."""
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class IncidentHelpResponse(BaseModel):
+    """Response payload for deterministic 'What If I Already Clicked?' guidance."""
+
+    success: bool = True
+    incident_type: IncidentType
+    severity: SeverityLevel
+    risk_level: RiskLevel
+    immediate_actions: list[str]
+    next_steps: list[str]
+    what_not_to_do: list[str]
+    evidence_to_preserve: list[str]
+    official_contacts: list[OfficialResource]
+    disclaimer: str

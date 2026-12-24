@@ -1,0 +1,11 @@
+"""Version 1 API route modules for CyberShield AI."""
+
+from fastapi import APIRouter
+
+from app.api.routes import emergency, incident, message, screenshot
+
+api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router.include_router(message.router)
+api_v1_router.include_router(screenshot.router)
+api_v1_router.include_router(emergency.router)
+api_v1_router.include_router(incident.router)

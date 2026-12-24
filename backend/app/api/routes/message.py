@@ -1,0 +1,30 @@
+"""Scam Message Analyzer API route backed by the centralized AI service."""
+
+from fastapi import APIRouter
+
+from app.models.schemas import MessageAnalysisRequest, MessageAnalysisResponse
+from app.services.ai_service import analyze_text
+
+router = APIRouter(prefix="/analyze", tags=["Scam Message Analyzer"])
+
+
+@router.post(
+    "/message",
+    response_model=MessageAnalysisResponse,
+    summary="Analyze a suspicious text message",
+)
+async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisResponse:
+    """Analyze submitted message text using Gemini or rule-based fallback."""
+    result = await analyze_text(payload.message)
+    return MessageAnalysisResponse(
+        success=True,
+        is_placeholder=False,
+        risk_level=result.risk_level,
+        risk_score=result.risk_score,
+        suspicious_indicators=result.suspicious_indicators,
+        explanation=result.explanation,
+        recommended_actions=result.recommended_actions,
+        analysis_provider=result.analysis_provider,
+        is_fallback=result.is_fallback,
+        disclaimer=result.disclaimer,
+    )

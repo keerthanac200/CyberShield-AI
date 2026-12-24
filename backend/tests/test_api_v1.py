@@ -1,0 +1,273 @@
+"""Endpoint tests for all four CyberShield AI API v1 MVP endpoints."""
+
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.models.schemas import AnalysisProvider, RiskLevel, ScamAnalysisResult
+from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
+
+VALID_PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+    b"\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00"
+    b"\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+VALID_JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xd9"
+
+
+class TestMessageAnalyzerEndpoint(unittest.TestCase):
+    """Tests for POST /api/v1/analyze/message."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_valid_message(self) -> None:
+        response = self.client.post(
+            "/api/v1/analyze/message",
+            json={"message": "Pay registration fee immediately to confirm your job offer."},
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertFalse(body["is_placeholder"])
+        self.assertIn(body["analysis_provider"], {"gemini", "rule_based"})
+        self.assertIsInstance(body["is_fallback"], bool)
+        self.assertIn(body["risk_level"], {"low", "medium", "high", "critical"})
+        self.assertTrue(0 <= body["risk_score"] <= 100)
+        self.assertIsInstance(body["suspicious_indicators"], list)
+        self.assertIsInstance(body["recommended_actions"], list)
+        self.assertTrue(body["disclaimer"])
+
+    def test_empty_message_rejected(self) -> None:
+        response = self.client.post("/api/v1/analyze/message", json={"message": ""})
+        self.assertEqual(response.status_code, 422)
+
+    def test_whitespace_only_message_rejected(self) -> None:
+        response = self.client.post("/api/v1/analyze/message", json={"message": "   \n\t  "})
+        self.assertEqual(response.status_code, 422)
+
+    def test_oversized_message_rejected(self) -> None:
+        response = self.client.post("/api/v1/analyze/message", json={"message": "a" * 5001})
+        self.assertEqual(response.status_code, 422)
+
+
+class TestScreenshotEndpoint(unittest.TestCase):
+    """Tests for POST /api/v1/analyze/screenshot."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_valid_png_upload_and_filename_sanitization(self) -> None:
+        mocked_ai = ScamAnalysisResult(
+            risk_level=RiskLevel.HIGH,
+            risk_score=70,
+            suspicious_indicators=["Urgent threat"],
+            explanation="Mocked AI result for screenshot validation test.",
+            recommended_actions=["Verify independently."],
+            analysis_provider=AnalysisProvider.RULE_BASED,
+            is_fallback=True,
+            disclaimer=UNCERTAINTY_DISCLAIMER,
+        )
+        with patch(
+            "app.api.routes.screenshot.extract_text_from_image",
+            new=AsyncMock(return_value="Urgent warning: verify your account now."),
+        ), patch(
+            "app.api.routes.screenshot.analyze_text",
+            new=AsyncMock(return_value=mocked_ai),
+        ):
+            response = self.client.post(
+                "/api/v1/analyze/screenshot",
+                files={"file": ("..\\..\\evil name (1).png", VALID_PNG_BYTES, "image/png")},
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertFalse(body["is_placeholder"])
+        self.assertNotIn("..", body["filename"])
+        self.assertNotIn("\\", body["filename"])
+        self.assertNotIn("/", body["filename"])
+        self.assertEqual(body["filename"], "evil_name__1_.png")
+        self.assertEqual(body["content_type"], "image/png")
+        self.assertEqual(body["file_size_bytes"], len(VALID_PNG_BYTES))
+        self.assertIn(body["risk_level"], {"low", "medium", "high", "critical"})
+        self.assertEqual(body["analysis_provider"], "rule_based")
+
+    def test_valid_jpeg_upload(self) -> None:
+        mocked_ai = ScamAnalysisResult(
+            risk_level=RiskLevel.LOW,
+            risk_score=0,
+            suspicious_indicators=[],
+            explanation="No common indicators detected.",
+            recommended_actions=["Verify sender independently."],
+            analysis_provider=AnalysisProvider.RULE_BASED,
+            is_fallback=True,
+            disclaimer=UNCERTAINTY_DISCLAIMER,
+        )
+        with patch(
+            "app.api.routes.screenshot.extract_text_from_image",
+            new=AsyncMock(return_value="Hello, see you tomorrow."),
+        ), patch(
+            "app.api.routes.screenshot.analyze_text",
+            new=AsyncMock(return_value=mocked_ai),
+        ):
+            response = self.client.post(
+                "/api/v1/analyze/screenshot",
+                files={"file": ("scam_alert.jpg", VALID_JPEG_BYTES, "image/jpeg")},
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertFalse(body["is_placeholder"])
+        self.assertEqual(body["filename"], "scam_alert.jpg")
+        self.assertEqual(body["content_type"], "image/jpeg")
+
+    def test_unsupported_format_rejected(self) -> None:
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("notes.txt", b"not an image", "text/plain")},
+        )
+        self.assertEqual(response.status_code, 415)
+
+    def test_spoofed_extension_rejected(self) -> None:
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("fake.png", b"not really a png file", "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+
+    def test_empty_upload_rejected(self) -> None:
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("empty.png", b"", "image/png")},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_oversized_upload_rejected(self) -> None:
+        oversized = VALID_PNG_BYTES + (b"0" * (5 * 1024 * 1024 + 1))
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("huge.png", oversized, "image/png")},
+        )
+        self.assertEqual(response.status_code, 413)
+
+
+class TestEmergencyEndpoint(unittest.TestCase):
+    """Tests for GET /api/v1/emergency/{category}."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_financial_fraud_contains_verified_india_resources(self) -> None:
+        response = self.client.get("/api/v1/emergency/financial_fraud")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["category"], "financial_fraud")
+        self.assertEqual(body["severity"], "critical")
+        contact_values = {res["value"] for res in body["official_contacts"]}
+        resource_values = {res["value"] for res in body["official_resources"]}
+        self.assertIn("1930", contact_values)
+        self.assertIn("https://cybercrime.gov.in/", resource_values)
+        for res in body["official_contacts"] + body["official_resources"]:
+            self.assertTrue(res["verified"])
+
+    def test_all_supported_categories(self) -> None:
+        categories = [
+            "financial_fraud",
+            "phishing",
+            "otp_shared",
+            "account_hacked",
+            "identity_theft",
+            "online_shopping_scam",
+            "cyberbullying",
+            "suspicious_app",
+        ]
+        for category in categories:
+            with self.subTest(category=category):
+                response = self.client.get(f"/api/v1/emergency/{category}")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(body["category"], category)
+                self.assertTrue(len(body["immediate_actions"]) > 0)
+                self.assertTrue(len(body["recommended_actions"]) > 0)
+                self.assertTrue(len(body["official_resources"]) > 0)
+
+    def test_invalid_category_rejected(self) -> None:
+        response = self.client.get("/api/v1/emergency/nonexistent_category")
+        self.assertEqual(response.status_code, 422)
+
+
+class TestIncidentEndpoint(unittest.TestCase):
+    """Tests for POST /api/v1/incident/what-if-clicked."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_transferred_money_has_critical_severity_and_1930(self) -> None:
+        response = self.client.post(
+            "/api/v1/incident/what-if-clicked",
+            json={
+                "incident_type": "transferred_money",
+                "details": "Sent UPI payment to an unknown recruiter.",
+                "money_lost": True,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["severity"], "critical")
+        self.assertEqual(body["risk_level"], "critical")
+        values = {res["value"] for res in body["official_contacts"]}
+        self.assertIn("1930", values)
+        self.assertIn("https://cybercrime.gov.in/", values)
+
+    def test_clicked_link_escalates_when_money_lost(self) -> None:
+        response = self.client.post(
+            "/api/v1/incident/what-if-clicked",
+            json={
+                "incident_type": "clicked_link",
+                "money_lost": True,
+                "entered_credentials": True,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["severity"], "critical")
+        self.assertEqual(body["risk_level"], "critical")
+        self.assertTrue(any("1930" in step for step in body["immediate_actions"]))
+        self.assertTrue(
+            any("password" in step.lower() for step in body["immediate_actions"])
+        )
+
+    def test_clicked_link_only_differs_from_shared_otp(self) -> None:
+        link_resp = self.client.post(
+            "/api/v1/incident/what-if-clicked",
+            json={"incident_type": "clicked_link"},
+        )
+        otp_resp = self.client.post(
+            "/api/v1/incident/what-if-clicked",
+            json={"incident_type": "shared_otp"},
+        )
+        self.assertEqual(link_resp.status_code, 200)
+        self.assertEqual(otp_resp.status_code, 200)
+        self.assertNotEqual(
+            link_resp.json()["immediate_actions"],
+            otp_resp.json()["immediate_actions"],
+        )
+
+    def test_invalid_incident_type_rejected(self) -> None:
+        response = self.client.post(
+            "/api/v1/incident/what-if-clicked",
+            json={"incident_type": "unknown_action"},
+        )
+        self.assertEqual(response.status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()

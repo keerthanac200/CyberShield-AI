@@ -1,0 +1,410 @@
+# CyberShield AI — Backend API Contract
+
+**Base URL (local development):** `http://127.0.0.1:8000`
+**OpenAPI JSON:** `GET /openapi.json` (OpenAPI `3.1.0`)
+**Swagger UI:** `GET /docs`
+**ReDoc:** `GET /redoc`
+
+> Source of truth: FastAPI route implementations in `backend/app/api/routes/` and Pydantic models in `backend/app/models/schemas.py`.
+
+---
+
+## CORS Configuration
+
+Configured in `backend/app/main.py` via `ALLOWED_ORIGINS`:
+
+- **Default allowed origins** (no wildcards; `*` is ignored if supplied):
+  - `http://localhost:3000`
+  - `http://localhost:5173`
+  - `http://127.0.0.1:3000`
+  - `http://127.0.0.1:5173`
+- **Allowed methods:** `GET`, `POST`, `OPTIONS`
+- **Allowed headers:** `Content-Type`, `Accept`
+- **Allow credentials:** `false`
+
+---
+
+## Shared Enums
+
+| Enum | Valid Values |
+| :--- | :--- |
+| `RiskLevel` | `"low"`, `"medium"`, `"high"`, `"critical"` |
+| `SeverityLevel` | `"low"`, `"medium"`, `"high"`, `"critical"` |
+| `AnalysisProvider` | `"gemini"`, `"rule_based"` |
+| `EmergencyCategory` | `"financial_fraud"`, `"phishing"`, `"otp_shared"`, `"account_hacked"`, `"identity_theft"`, `"online_shopping_scam"`, `"cyberbullying"`, `"suspicious_app"` |
+| `IncidentType` | `"clicked_link"`, `"entered_personal_info"`, `"shared_password"`, `"shared_otp"`, `"shared_bank_details"`, `"downloaded_file"`, `"downloaded_app"`, `"granted_remote_access"`, `"transferred_money"`, `"unsure"` |
+
+### Shared Object: `OfficialResource`
+
+```json
+{
+  "name": "string",
+  "resource_type": "helpline | portal",
+  "value": "string",
+  "description": "string",
+  "verified": true
+}
+```
+
+### Standard Error Response Format
+
+All HTTP errors (`400`, `413`, `415`, `422`, `500`, `503`) return JSON with a `detail` key:
+
+- Application / HTTP errors (`400`, `404`, `413`, `415`, `500`, `503`):
+  ```json
+  { "detail": "Human-readable safe error message." }
+  ```
+- Pydantic / FastAPI validation errors (`422`):
+  ```json
+  {
+    "detail": [
+      { "type": "...", "loc": ["body", "message"], "msg": "...", "input": "..." }
+    ]
+  }
+  ```
+
+---
+
+## 1. Root Status
+
+- **Method & Path:** `GET /`
+- **Purpose:** Verify the API service is reachable and running.
+- **Accepted Content Types:** None (no request body).
+- **Required / Optional Request Fields:** None.
+- **Possible Error Status Codes:** `500` (unexpected internal error).
+
+### Example Request
+```http
+GET / HTTP/1.1
+Host: 127.0.0.1:8000
+```
+
+### Example Response (`200 OK`)
+```json
+{
+  "service": "CyberShield AI",
+  "status": "running",
+  "message": "Welcome to the CyberShield AI backend API."
+}
+```
+
+---
+
+## 2. Health Check
+
+- **Method & Path:** `GET /health`
+- **Purpose:** Liveness / health check for monitoring or frontend connectivity tests.
+- **Accepted Content Types:** None (no request body).
+- **Required / Optional Request Fields:** None.
+- **Possible Error Status Codes:** `500` (unexpected internal error).
+
+### Example Request
+```http
+GET /health HTTP/1.1
+Host: 127.0.0.1:8000
+```
+
+### Example Response (`200 OK`)
+```json
+{
+  "status": "ok",
+  "service": "CyberShield AI",
+  "version": "1.0.0",
+  "ai_provider_configured": false,
+  "ocr_initialized": false
+}
+```
+
+---
+
+## 3. Scam Message Analyzer
+
+- **Method & Path:** `POST /api/v1/analyze/message`
+- **Purpose:** Analyze suspicious SMS, WhatsApp, email, job offer, or URL text using the centralized AI service (Google Gemini via HTTPX with automatic rule-based fallback).
+- **Accepted Content Types:** `application/json`
+- **Required Request Fields:**
+  - `message` (`string`, trimmed length `1`–`5000`, must not be blank/whitespace-only)
+- **Optional Request Fields:** None.
+- **Possible Error Status Codes:**
+  - `422` — Missing `message`, empty/whitespace-only `message`, or exceeds `5000` characters.
+  - `500` — Unexpected internal error (safe generic message).
+
+### Example Request
+```json
+{
+  "message": "URGENT: Your bank account is blocked. Share your OTP immediately."
+}
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`) — `true`
+- `is_placeholder` (`boolean`) — `false`
+- `risk_level` (`RiskLevel`)
+- `risk_score` (`integer`, `0`–`100`)
+- `suspicious_indicators` (`string[]`)
+- `explanation` (`string`)
+- `recommended_actions` (`string[]`)
+- `analysis_provider` (`AnalysisProvider`: `"gemini"` or `"rule_based"`)
+- `is_fallback` (`boolean`) — `true` if Gemini was unconfigured or failed and rule-based fallback ran
+- `disclaimer` (`string`) — uncertainty disclaimer
+
+### Example Response (`200 OK`, rule-based fallback)
+```json
+{
+  "success": true,
+  "is_placeholder": false,
+  "risk_level": "critical",
+  "risk_score": 78,
+  "suspicious_indicators": [
+    "Requests an OTP or one-time verification code",
+    "Fake account-blocking, KYC, or suspension warning",
+    "Uses urgent threats or high-pressure language"
+  ],
+  "explanation": "Rule-based analysis detected 3 potential scam indicators (score 78/100, critical risk). Review the listed patterns carefully.",
+  "recommended_actions": [
+    "Never share OTPs or verification codes with anyone.",
+    "Verify account or KYC alerts directly inside the official app or website.",
+    "Pause and verify independently instead of reacting to urgent deadlines or threats.",
+    "If you have already lost money or shared banking/OTP details, call 1930 (India) immediately and report at https://cybercrime.gov.in/."
+  ],
+  "analysis_provider": "rule_based",
+  "is_fallback": true,
+  "disclaimer": "Automated analysis is probabilistic and cannot guarantee that a message is safe or fraudulent. Always verify senders, links, and payment requests independently."
+}
+```
+
+---
+
+## 4. Screenshot-Based Scam Detection
+
+- **Method & Path:** `POST /api/v1/analyze/screenshot`
+- **Purpose:** Validate an uploaded screenshot in memory, extract readable text with lazy-loaded EasyOCR (CPU mode by default), and analyze extracted text via the centralized AI service.
+- **Accepted Content Types:** `multipart/form-data`
+- **Required Request Fields:**
+  - `file` (`UploadFile`) — Supported formats: `.jpg`, `.jpeg`, `.png` (`image/jpeg`, `image/png`). Default max upload size: `5 MB` (`MAX_UPLOAD_SIZE_MB`). Max image dimensions: `10000×10000`, default max pixels: `25,000,000` (`OCR_MAX_IMAGE_PIXELS`).
+- **Optional Request Fields:** None.
+- **Possible Error Status Codes:**
+  - `400` — Empty upload or corrupted/undecodable image file.
+  - `413` — File exceeds max upload size or image exceeds dimension/pixel/decompression limits.
+  - `415` — Unsupported file extension/MIME type or file content magic bytes do not match JPG/PNG.
+  - `422` — Missing `file` form field.
+  - `500` — OCR text extraction failure or unexpected internal error (no internal trace exposed).
+  - `503` — EasyOCR initialization failure (e.g., unavailable weights/engine).
+
+### Example Request (`multipart/form-data`)
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/analyze/screenshot \
+  -F "file=@screenshot.png;type=image/png"
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`) — `true`
+- `is_placeholder` (`boolean`) — `false`
+- `filename` (`string`) — sanitized filename
+- `content_type` (`string`) — normalized MIME type (`"image/jpeg"` or `"image/png"`)
+- `file_size_bytes` (`integer`, `>= 1`)
+- `extracted_text` (`string`) — extracted OCR text (capped at `5000` chars; `""` if none readable)
+- `risk_level` (`RiskLevel | null`) — `null` when no readable text could be extracted
+- `risk_score` (`integer | null`, `0`–`100`) — `null` when no readable text could be extracted
+- `suspicious_indicators` (`string[]`)
+- `explanation` (`string`)
+- `recommended_actions` (`string[]`)
+- `analysis_provider` (`AnalysisProvider | null`) — `null` when AI analysis did not run
+- `is_fallback` (`boolean`)
+- `disclaimer` (`string`)
+
+### Example Response (`200 OK`, no readable text)
+```json
+{
+  "success": true,
+  "is_placeholder": false,
+  "filename": "blank.png",
+  "content_type": "image/png",
+  "file_size_bytes": 1248,
+  "extracted_text": "",
+  "risk_level": null,
+  "risk_score": null,
+  "suspicious_indicators": [],
+  "explanation": "No readable text could be extracted from the uploaded screenshot. Because no text was analyzed, this screenshot cannot be classified as safe or fraudulent.",
+  "recommended_actions": [
+    "Upload a clearer, cropped, and higher-contrast screenshot of the message.",
+    "If possible, copy and paste the message text directly into the Scam Message Analyzer.",
+    "Do not click links or share OTPs, passwords, or bank details shown in the screenshot."
+  ],
+  "analysis_provider": null,
+  "is_fallback": false,
+  "disclaimer": "No readable text was extracted from this screenshot. This does NOT mean the screenshot or message is safe. Always verify senders and links independently."
+}
+```
+
+---
+
+## 5. Emergency Cybercrime Assistance
+
+- **Method & Path:** `GET /api/v1/emergency/{category}`
+- **Purpose:** Return category-specific cybercrime emergency guidance and verified official Indian resources (`1930` and `https://cybercrime.gov.in/`). Works deterministically without a Gemini API key.
+- **Accepted Content Types:** None (no request body).
+- **Required Path Parameters:**
+  - `category` (`EmergencyCategory`)
+- **Optional Request Fields:** None.
+- **Possible Error Status Codes:**
+  - `404` — Category missing from contact data store.
+  - `422` — Invalid/unknown `category` enum value.
+  - `500` — Unexpected internal error.
+
+### Example Request
+```http
+GET /api/v1/emergency/financial_fraud HTTP/1.1
+Host: 127.0.0.1:8000
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`)
+- `category` (`EmergencyCategory`)
+- `title` (`string`)
+- `severity` (`SeverityLevel`)
+- `immediate_actions` (`string[]`)
+- `recommended_actions` (`string[]`)
+- `official_contacts` (`OfficialResource[]`) — verified helplines (empty array when no dedicated helpline applies, e.g., `cyberbullying`)
+- `official_resources` (`OfficialResource[]`) — verified reporting portals
+- `disclaimer` (`string`)
+
+### Example Response (`200 OK`)
+```json
+{
+  "success": true,
+  "category": "financial_fraud",
+  "title": "Financial Fraud / UPI Fraud Assistance",
+  "severity": "critical",
+  "immediate_actions": [
+    "Call the National Cyber Crime Helpline 1930 as soon as possible to report the unauthorized payment.",
+    "Contact your bank or UPI app provider immediately through its official app, website, or the customer support number on the back of your card.",
+    "Request immediate blocking or freezing of affected bank accounts, cards, or UPI access to prevent further losses."
+  ],
+  "recommended_actions": [
+    "File a detailed complaint on the official National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+    "Preserve transaction IDs, UTR numbers, recipient UPI ID or account details, bank SMS alerts, and chat screenshots.",
+    "Do not call helpline numbers found in search ads, SMS messages, or social media comments.",
+    "Never share OTPs, PINs, or CVVs with anyone claiming to help recover lost money."
+  ],
+  "official_contacts": [
+    {
+      "name": "National Cyber Crime Helpline (India)",
+      "resource_type": "helpline",
+      "value": "1930",
+      "description": "Official 24x7 national helpline in India for reporting financial cyber fraud. Call immediately if money was transferred or deducted.",
+      "verified": true
+    }
+  ],
+  "official_resources": [
+    {
+      "name": "National Cyber Crime Reporting Portal",
+      "resource_type": "portal",
+      "value": "https://cybercrime.gov.in/",
+      "description": "Official Government of India portal for filing cybercrime complaints online.",
+      "verified": true
+    }
+  ],
+  "disclaimer": "Only verified national official resources (India) are listed here. Reporting an incident does not guarantee recovery of funds or restoration of an account. Always contact your bank or service provider through its official app, website, or card number. Never share passwords, OTPs, PINs, CVVs, or full card details with CyberShield AI."
+}
+```
+
+---
+
+## 6. What If I Already Clicked?
+
+- **Method & Path:** `POST /api/v1/incident/what-if-clicked`
+- **Purpose:** Provide deterministic, prioritized safety instructions for users who already interacted with a suspicious link, message, payment, or app. Works without a Gemini API key. Sensitive `details` are never logged or echoed back.
+- **Accepted Content Types:** `application/json`
+- **Required Request Fields:** None (empty JSON object `{}` is valid and defaults to `"unsure"`).
+- **Optional Request Fields:**
+  - `incident_type` (`IncidentType | null`, default `null` — inferred from boolean flags if omitted, otherwise `"unsure"`)
+  - `details` (`string | null`, max `2000` chars; do **not** submit passwords, OTPs, PINs, CVVs, or full card numbers)
+  - `money_lost` (`boolean`, default `false`)
+  - `entered_credentials` (`boolean`, default `false`)
+  - `entered_sensitive_info` (`boolean`, default `false`)
+  - `downloaded_or_installed_app` (`boolean`, default `false`)
+  - `granted_remote_access` (`boolean`, default `false`)
+- **Possible Error Status Codes:**
+  - `422` — Invalid `incident_type`, non-boolean flag, invalid JSON, or `details` exceeding `2000` characters.
+  - `500` — Unexpected internal error.
+
+### Example Request
+```json
+{
+  "incident_type": "clicked_link",
+  "money_lost": true,
+  "entered_credentials": false
+}
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`)
+- `incident_type` (`IncidentType`)
+- `severity` (`SeverityLevel`)
+- `risk_level` (`RiskLevel`)
+- `immediate_actions` (`string[]`)
+- `next_steps` (`string[]`)
+- `what_not_to_do` (`string[]`)
+- `evidence_to_preserve` (`string[]`)
+- `official_contacts` (`OfficialResource[]`) — combined verified helpline (`1930` when applicable) and reporting portal (`https://cybercrime.gov.in/`)
+- `disclaimer` (`string`)
+
+### Example Response (`200 OK`)
+```json
+{
+  "success": true,
+  "incident_type": "clicked_link",
+  "severity": "critical",
+  "risk_level": "critical",
+  "immediate_actions": [
+    "Call the National Cyber Crime Helpline 1930 immediately to report the financial loss.",
+    "Contact your bank or payment provider through its official channel to block or secure payment instruments.",
+    "Close the suspicious website or browser tab immediately.",
+    "Do not interact further with the page or open any pop-ups."
+  ],
+  "next_steps": [
+    "Check your downloads folder and remove any unexpected file without opening it.",
+    "Monitor relevant email, social, or banking accounts over the next few days if anything looked unusual.",
+    "Clicking a link alone does not automatically mean your device or account is compromised."
+  ],
+  "what_not_to_do": [
+    "Do not enter personal information, passwords, OTPs, or payment details.",
+    "Do not download files or install applications prompted by the page.",
+    "Do not call phone numbers shown on the suspicious website."
+  ],
+  "evidence_to_preserve": [
+    "Transaction IDs, UTR numbers, recipient details, and bank SMS alerts for the transfer.",
+    "Screenshot of the original message and sender phone number or email address.",
+    "Copy of the suspicious link URL (do not open it again).",
+    "Date and time you clicked the link."
+  ],
+  "official_contacts": [
+    {
+      "name": "National Cyber Crime Helpline (India)",
+      "resource_type": "helpline",
+      "value": "1930",
+      "description": "Official 24x7 national helpline in India for reporting financial cyber fraud. Call immediately if money was transferred or deducted.",
+      "verified": true
+    },
+    {
+      "name": "National Cyber Crime Reporting Portal",
+      "resource_type": "portal",
+      "value": "https://cybercrime.gov.in/",
+      "description": "Official Government of India portal for filing cybercrime complaints online.",
+      "verified": true
+    }
+  ],
+  "disclaimer": "These priorities are initial safety guidance based on the details provided, not a definitive assessment of device or account compromise. Reporting does not guarantee recovery of money or account restoration. Never share passwords, OTPs, PINs, CVVs, or complete card details with CyberShield AI."
+}
+```
+
+---
+
+## Frontend Integration Notes
+
+1. Always treat `risk_level`, `risk_score`, and `explanation` as probabilistic guidance — display the `disclaimer` returned by the API.
+2. When `POST /api/v1/analyze/screenshot` returns `risk_level: null`, display the explanation and guide the user to re-upload a clearer image or use `POST /api/v1/analyze/message` rather than showing a "Safe" badge.
+3. Never ask users to enter passwords, OTPs, PINs, CVVs, or full card numbers into any CyberShield AI form.
+4. Show `analysis_provider` and `is_fallback` transparently when useful (e.g., indicate when rule-based fallback analyzed a message).
+5. On Windows local development, the first real `POST /api/v1/analyze/screenshot` call may take longer while EasyOCR initializes and loads English model weights.

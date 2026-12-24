@@ -1,0 +1,158 @@
+{
+  "country": "India",
+  "verified_contacts": {
+    "helpline_1930": {
+      "name": "National Cyber Crime Helpline (India)",
+      "resource_type": "helpline",
+      "value": "1930",
+      "description": "Official 24x7 national helpline in India for reporting financial cyber fraud. Call immediately if money was transferred or deducted.",
+      "verified": true
+    }
+  },
+  "verified_resources": {
+    "cybercrime_portal": {
+      "name": "National Cyber Crime Reporting Portal",
+      "resource_type": "portal",
+      "value": "https://cybercrime.gov.in/",
+      "description": "Official Government of India portal for filing cybercrime complaints online.",
+      "verified": true
+    }
+  },
+  "categories": {
+    "financial_fraud": {
+      "title": "Financial Fraud / UPI Fraud Assistance",
+      "severity": "critical",
+      "immediate_actions": [
+        "Call the National Cyber Crime Helpline 1930 as soon as possible to report the unauthorized payment.",
+        "Contact your bank or UPI app provider immediately through its official app, website, or the customer support number on the back of your card.",
+        "Request immediate blocking or freezing of affected bank accounts, cards, or UPI access to prevent further losses."
+      ],
+      "recommended_actions": [
+        "File a detailed complaint on the official National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "Preserve transaction IDs, UTR numbers, recipient UPI ID or account details, bank SMS alerts, and chat screenshots.",
+        "Do not call helpline numbers found in search ads, SMS messages, or social media comments.",
+        "Never share OTPs, PINs, or CVVs with anyone claiming to help recover lost money."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "phishing": {
+      "title": "Phishing & Suspicious Links Assistance",
+      "severity": "high",
+      "immediate_actions": [
+        "Close the suspicious website or message tab immediately and do not click further links.",
+        "Do not enter passwords, OTPs, phone numbers, or payment information on the page.",
+        "If you entered any login details, change the password immediately from the official app or website."
+      ],
+      "recommended_actions": [
+        "Report the phishing attempt on the National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "Enable two-factor authentication (2FA) on affected email, social, and banking accounts.",
+        "Take screenshots of the sender details, message text, and suspicious URL as evidence.",
+        "If you shared banking details or lost money, call 1930 immediately."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "otp_shared": {
+      "title": "OTP or Credential Theft Assistance",
+      "severity": "critical",
+      "immediate_actions": [
+        "Contact your bank, UPI provider, or affected service provider immediately through its official channel.",
+        "Check recent transactions and login activity right away; if money was deducted, call 1930 immediately.",
+        "Change the password, MPIN, or UPI PIN of the affected account from a trusted device."
+      ],
+      "recommended_actions": [
+        "Log out of unfamiliar active sessions and verify recovery phone/email settings were not changed.",
+        "Report unauthorized access or fraud on the National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "Save SMS alerts, call logs, and transaction reference numbers as evidence.",
+        "Never share any additional OTPs or verification codes with callers claiming to cancel a transaction."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "account_hacked": {
+      "title": "Social Media & Account Hacking Assistance",
+      "severity": "high",
+      "immediate_actions": [
+        "Use the official app or website recovery flow to regain access and reset your password immediately.",
+        "Sign out of all active devices and sessions under the account security settings.",
+        "Check and restore your recovery email address and phone number if they were altered."
+      ],
+      "recommended_actions": [
+        "Turn on two-factor authentication (2FA) using an authenticator app where available.",
+        "Inform friends, family, or followers through an alternate channel if the hacked account is sending scam messages or money requests.",
+        "Capture screenshots of login alerts, changed profile details, and unauthorized messages as evidence.",
+        "File a complaint at https://cybercrime.gov.in/; call 1930 if financial fraud occurred through the account."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "identity_theft": {
+      "title": "Identity Theft & Impersonation Assistance",
+      "severity": "high",
+      "immediate_actions": [
+        "Write down which personal details or identity documents may have been exposed and when it happened.",
+        "Report impersonation or identity misuse on the National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "If financial accounts, loans, or payments are misused, call 1930 immediately and contact the relevant bank through official channels."
+      ],
+      "recommended_actions": [
+        "Change passwords and enable 2FA on email, banking, and government-linked digital accounts.",
+        "Monitor bank statements, SMS alerts, and email notifications for accounts or transactions you did not authorize.",
+        "Save screenshots of fake profiles, impersonating messages, and proof of unauthorized use.",
+        "Avoid sharing copies of identity documents over unverified messaging apps or links."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "online_shopping_scam": {
+      "title": "Online Shopping & Fake Payment Scam Assistance",
+      "severity": "high",
+      "immediate_actions": [
+        "If you paid money to a suspected fake seller or store, call 1930 immediately to report the transaction.",
+        "Contact your bank, card issuer, or UPI provider through its official app or customer support to report the disputed payment.",
+        "Stop communicating with the seller and do not pay any extra 'delivery', 'customs', or 'refund' fees."
+      ],
+      "recommended_actions": [
+        "Save order receipts, payment UTR/transaction IDs, seller website URL, phone numbers, ads, and chat screenshots.",
+        "Submit a complaint on the National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "If you entered card details on a suspicious checkout page, block and replace the card through your bank's official channel."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "cyberbullying": {
+      "title": "Cyberbullying & Online Harassment Assistance",
+      "severity": "medium",
+      "immediate_actions": [
+        "Do not engage with, reply to, or retaliate against the harasser.",
+        "Preserve evidence before blocking: take clear screenshots showing usernames, profile URLs, messages, dates, and times.",
+        "Use the platform's official block, mute, and report tools to stop further contact."
+      ],
+      "recommended_actions": [
+        "File a complaint on the official National Cyber Crime Reporting Portal (https://cybercrime.gov.in/).",
+        "Tighten privacy settings so only trusted contacts can message you, tag you, or view personal posts.",
+        "If you feel in immediate physical danger, contact local emergency law enforcement right away.",
+        "Consider confiding in a trusted friend, family member, or counselor for support."
+      ],
+      "contact_keys": [],
+      "resource_keys": ["cybercrime_portal"]
+    },
+    "suspicious_app": {
+      "title": "Malware & Suspicious Application Assistance",
+      "severity": "high",
+      "immediate_actions": [
+        "Disconnect the device from Wi-Fi and mobile data (enable Airplane Mode) if you suspect remote access or active data theft.",
+        "Uninstall the suspicious app where safe to do so and revoke SMS, accessibility, contacts, or screen-sharing permissions.",
+        "Avoid opening banking, UPI, or password-manager apps on the affected device until it is verified clean."
+      ],
+      "recommended_actions": [
+        "From a separate clean device, change passwords for email, banking, and UPI accounts if you logged in after installing the app.",
+        "Run a trusted security solution or seek qualified technical support — do not install unknown 'cleaner' or 'security' APKs.",
+        "If unauthorized transactions occurred, call 1930 immediately and report on https://cybercrime.gov.in/.",
+        "Keep screenshots of the app name, source message/link, and any suspicious permissions or alerts as evidence."
+      ],
+      "contact_keys": ["helpline_1930"],
+      "resource_keys": ["cybercrime_portal"]
+    }
+  }
+}
