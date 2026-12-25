@@ -7,6 +7,7 @@ import AlertsTable from '../components/AlertsTable.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import BackendStatusBadge from '../components/BackendStatusBadge.jsx';
 import { useBackendHealth } from '../hooks/useBackendHealth.js';
+import { useLocalSettings } from '../hooks/useLocalSettings.js';
 import {
   OVERVIEW_METRICS,
   SECURITY_ALERTS,
@@ -18,6 +19,7 @@ export default function DashboardPage() {
   const outletContext = useOutletContext() || {};
   const searchQuery = outletContext.searchQuery || '';
   const { status, data, error, refresh } = useBackendHealth();
+  const { settings } = useLocalSettings();
 
   return (
     <div className="space-y-6">
@@ -46,7 +48,7 @@ export default function DashboardPage() {
               id="welcome-heading"
               className="text-2xl font-bold tracking-tight text-white sm:text-3xl"
             >
-              Welcome back, <span className="text-cyan-400">Alex</span>
+              Welcome back, <span className="text-cyan-400">{settings.displayName}</span>
             </h2>
             <p className="text-sm leading-relaxed text-slate-300">
               Analyze suspicious messages and screenshots or access official cybercrime

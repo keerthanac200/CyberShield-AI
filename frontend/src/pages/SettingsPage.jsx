@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
@@ -15,9 +15,8 @@ import PageHeaderBanner from '../components/PageHeaderBanner.jsx';
 import SectionCard from '../components/SectionCard.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import { useBackendHealth } from '../hooks/useBackendHealth.js';
+import { useLocalSettings } from '../hooks/useLocalSettings.js';
 import { DEFAULT_SETTINGS } from '../data/pagesData.js';
-
-const STORAGE_KEY = 'cybershield_stage32_local_settings';
 
 const SECTIONS = [
   { id: 'profile', label: 'Profile & Display', icon: User },
@@ -25,16 +24,6 @@ const SECTIONS = [
   { id: 'preferences', label: 'Dashboard Preferences', icon: Sliders },
   { id: 'data', label: 'Data & Environment', icon: Database },
 ];
-
-function loadInitialSettings() {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
 
 function ToggleRow({ id, label, description, checked, onChange }) {
   return (
@@ -69,11 +58,20 @@ function ToggleRow({ id, label, description, checked, onChange }) {
 
 export default function SettingsPage() {
   const { status, data, error, apiBaseUrl, refresh } = useBackendHealth();
+  const { settings: savedSettings, saveSettings, resetSettings } = useLocalSettings();
   const [activeSection, setActiveSection] = useState('profile');
-  const [savedSettings, setSavedSettings] = useState(loadInitialSettings);
   const [draft, setDraft] = useState(savedSettings);
+  const prevSavedRef = useRef(savedSettings);
   const [validationError, setValidationError] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
+
+  useEffect(() => {
+    const prevSaved = prevSavedRef.current;
+    prevSavedRef.current = savedSettings;
+    setDraft((prevDraft) =>
+      JSON.stringify(prevDraft) === JSON.stringify(prevSaved) ? savedSettings : prevDraft
+    );
+  }, [savedSettings]);
 
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(savedSettings),
@@ -97,24 +95,15 @@ export default function SettingsPage() {
       return;
     }
 
-    setSavedSettings(draft);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
-    } catch {
-      // Safe fallback if browser storage is unavailable
-    }
+    const nextSettings = saveSettings(draft);
+    setDraft(nextSettings);
     setValidationError('');
     setSaveMessage('Preferences saved locally in this browser (no backend sync).');
   }
 
   function handleReset() {
+    resetSettings();
     setDraft(DEFAULT_SETTINGS);
-    setSavedSettings(DEFAULT_SETTINGS);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage cleanup errors
-    }
     setValidationError('');
     setSaveMessage('Local UI preferences reset to defaults.');
   }

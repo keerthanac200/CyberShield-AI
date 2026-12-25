@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, Menu, Search, User, X } from 'lucide-react';
 import DemoBadge from './DemoBadge.jsx';
 import BackendStatusBadge from './BackendStatusBadge.jsx';
+import { useLocalSettings } from '../hooks/useLocalSettings.js';
 
 export default function Topbar({
   title,
@@ -12,6 +13,7 @@ export default function Topbar({
 }) {
   const [showNotifications, setShowNotifications] = useState(false);
   const popoverRef = useRef(null);
+  const { settings } = useLocalSettings();
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -120,10 +122,10 @@ export default function Topbar({
             </div>
             <div className="hidden leading-tight sm:block">
               <p className="text-xs font-semibold text-slate-100">
-                Alex
+                {settings.displayName}
               </p>
               <p className="text-[11px] text-slate-400">
-                Demo Analyst
+                {settings.roleLabel}
               </p>
             </div>
           </div>
