@@ -33,8 +33,8 @@ export default function MainLayout() {
 
         <footer className="border-t border-navy-700/60 px-4 py-4 sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 text-xs text-slate-500 sm:flex-row">
-            <p>CyberShield AI &mdash; Stage 3.2 Frontend UI</p>
-            <p>Static demo &amp; placeholder data only &bull; Not live telemetry</p>
+            <p>CyberShield AI &mdash; Stage 4 API Integration</p>
+            <p>Live analysis &amp; emergency APIs &bull; Dashboard metrics &amp; reports are demo data</p>
           </div>
         </footer>
       </div>

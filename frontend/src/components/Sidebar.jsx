@@ -3,6 +3,7 @@ import {
   FileBarChart2,
   Info,
   LayoutDashboard,
+  LifeBuoy,
   ScanSearch,
   Settings,
   ShieldAlert,
@@ -10,16 +11,19 @@ import {
   X,
 } from 'lucide-react';
 import { NAV_ITEMS } from '../data/dashboardData.js';
+import { useBackendHealth } from '../hooks/useBackendHealth.js';
 
 const ICON_MAP = {
   LayoutDashboard,
   ShieldAlert,
   ScanSearch,
+  LifeBuoy,
   FileBarChart2,
   Settings,
 };
 
 export default function Sidebar({ isOpen, onClose }) {
+  const { status } = useBackendHealth();
   return (
     <>
       {/* Mobile / tablet overlay */}
@@ -114,17 +118,22 @@ export default function Sidebar({ isOpen, onClose }) {
           </nav>
         </div>
 
-        {/* Footer demo disclaimer card */}
+        {/* Footer backend & demo disclaimer card */}
         <div className="shrink-0 border-t border-navy-700/70 p-4">
           <div className="rounded-xl border border-cyan-500/20 bg-navy-850/90 p-3.5">
             <div className="flex items-start gap-2.5">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-slate-100">
-                  UI Preview Mode
+                  {status === 'online'
+                    ? 'Backend Connected'
+                    : status === 'checking'
+                      ? 'Checking Backend...'
+                      : 'Backend Unavailable'}
                 </p>
                 <p className="text-[11px] leading-relaxed text-slate-400">
-                  Showing static demo figures only. No live backend is connected in Stage 3.2.
+                  Analyzers &amp; emergency tools use live APIs. Dashboard KPIs, charts,
+                  and reports remain static demo data.
                 </p>
               </div>
             </div>

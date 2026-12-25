@@ -1,10 +1,12 @@
 import { Link, useOutletContext } from 'react-router-dom';
-import { ArrowRight, Info, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Info, LifeBuoy, RefreshCw, ScanSearch, ShieldCheck } from 'lucide-react';
 import StatCard from '../components/StatCard.jsx';
 import ThreatActivityChart from '../components/ThreatActivityChart.jsx';
 import ThreatBreakdownCard from '../components/ThreatBreakdownCard.jsx';
 import AlertsTable from '../components/AlertsTable.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
+import BackendStatusBadge from '../components/BackendStatusBadge.jsx';
+import { useBackendHealth } from '../hooks/useBackendHealth.js';
 import {
   OVERVIEW_METRICS,
   SECURITY_ALERTS,
@@ -15,6 +17,7 @@ import {
 export default function DashboardPage() {
   const outletContext = useOutletContext() || {};
   const searchQuery = outletContext.searchQuery || '';
+  const { status, data, error, refresh } = useBackendHealth();
 
   return (
     <div className="space-y-6">
@@ -35,8 +38,9 @@ export default function DashboardPage() {
         <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <DemoBadge label="Stage 3.2 UI Preview" tone="cyan" />
-              <DemoBadge label="Placeholder Data Only" tone="amber" />
+              <DemoBadge label="Stage 4 Integrated" tone="cyan" />
+              <DemoBadge label="Metrics Are Demo Data" tone="amber" />
+              <BackendStatusBadge showRetry />
             </div>
             <h2
               id="welcome-heading"
@@ -45,32 +49,73 @@ export default function DashboardPage() {
               Welcome back, <span className="text-cyan-400">Alex</span>
             </h2>
             <p className="text-sm leading-relaxed text-slate-300">
-              Explore the CyberShield AI security operations layout. All metrics,
-              chart series, and alerts shown below are static demo entries &mdash; no
-              live backend or telemetry stream is connected yet.
+              Analyze suspicious messages and screenshots or access official cybercrime
+              guidance using the live CyberShield AI backend. Overview metrics, charts,
+              and alert tables below remain static demo data.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              to="/threat-detection"
+              to="/security-analysis"
               className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
             >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              <span>Open Threat Detection</span>
+              <ScanSearch className="h-4 w-4" aria-hidden="true" />
+              <span>Analyze Message / Image</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              to="/emergency"
+              className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/12 px-4 py-2.5 text-sm font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            >
+              <LifeBuoy className="h-4 w-4" aria-hidden="true" />
+              <span>Emergency Help</span>
+            </Link>
+            <Link
+              to="/threat-detection"
+              className="inline-flex items-center gap-2 rounded-xl border border-navy-600 bg-navy-900/70 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/40 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              <span>Threat Queue</span>
             </Link>
           </div>
         </div>
 
-        {/* Transparent demo notice strip */}
-        <div className="relative mt-5 flex items-center gap-2 rounded-xl border border-cyan-500/20 bg-navy-950/60 px-3.5 py-2.5 text-xs text-slate-300">
-          <Info className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
-          <span>
-            Live API integration will be added in a future stage. Numbers are clearly
-            marked as <strong className="font-semibold text-cyan-200">Demo</strong> or{' '}
-            <strong className="font-semibold text-amber-200">Sample Data</strong>.
-          </span>
+        {/* Live backend health & demo data transparency strip */}
+        <div className="relative mt-5 flex flex-col gap-2.5 rounded-xl border border-cyan-500/20 bg-navy-950/60 px-3.5 py-2.5 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2 sm:items-center">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400 sm:mt-0" aria-hidden="true" />
+            {status === 'online' && data ? (
+              <span>
+                Live API healthy (v{data.version}) &bull; AI provider:{' '}
+                <strong className="font-semibold text-slate-100">
+                  {data.ai_provider_configured ? 'Configured' : 'Rule-based fallback'}
+                </strong>{' '}
+                &bull; OCR:{' '}
+                <strong className="font-semibold text-slate-100">
+                  {data.ocr_initialized ? 'Ready' : 'Lazy-load on first scan'}
+                </strong>
+                . KPIs &amp; charts below are <strong className="font-semibold text-amber-200">Demo Data</strong>.
+              </span>
+            ) : status === 'checking' ? (
+              <span>Checking live backend health status&hellip; KPIs &amp; charts below are Demo Data.</span>
+            ) : (
+              <span>
+                Backend status unavailable{error ? `: ${error}` : '.'} Overview metrics remain{' '}
+                <strong className="font-semibold text-amber-200">Demo Data</strong>.
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={status === 'checking'}
+            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-navy-600 bg-navy-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${status === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Re-check API</span>
+          </button>
         </div>
       </section>
 

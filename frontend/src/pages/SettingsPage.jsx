@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Database,
   Info,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -13,6 +14,7 @@ import {
 import PageHeaderBanner from '../components/PageHeaderBanner.jsx';
 import SectionCard from '../components/SectionCard.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
+import { useBackendHealth } from '../hooks/useBackendHealth.js';
 import { DEFAULT_SETTINGS } from '../data/pagesData.js';
 
 const STORAGE_KEY = 'cybershield_stage32_local_settings';
@@ -66,6 +68,7 @@ function ToggleRow({ id, label, description, checked, onChange }) {
 }
 
 export default function SettingsPage() {
+  const { status, data, error, apiBaseUrl, refresh } = useBackendHealth();
   const [activeSection, setActiveSection] = useState('profile');
   const [savedSettings, setSavedSettings] = useState(loadInitialSettings);
   const [draft, setDraft] = useState(savedSettings);
@@ -409,34 +412,69 @@ export default function SettingsPage() {
                       Data &amp; Environment
                     </h3>
                     <p className="mt-1 text-xs text-slate-400">
-                      Transparency summary for the current frontend-only stage.
+                      Live backend connectivity check and demo data transparency summary.
                     </p>
                   </div>
-                  <DemoBadge label="Static Mode" tone="amber" />
+                  <DemoBadge label="Stage 4" tone="cyan" />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-navy-700/70 bg-navy-950/60 p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Backend Connection
+                  <div className="rounded-xl border border-navy-700/70 bg-navy-950/60 p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        Backend Connection
+                      </p>
+                      <button
+                        type="button"
+                        onClick={refresh}
+                        disabled={status === 'checking'}
+                        className="inline-flex items-center gap-1 rounded-md border border-navy-600 bg-navy-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-cyan-500/50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${status === 'checking' ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Check</span>
+                      </button>
+                    </div>
+                    <p
+                      className={`text-sm font-semibold ${
+                        status === 'online'
+                          ? 'text-emerald-300'
+                          : status === 'checking'
+                            ? 'text-cyan-300'
+                            : 'text-rose-300'
+                      }`}
+                    >
+                      {status === 'online'
+                        ? `Connected (v${data?.version || 'unknown'})`
+                        : status === 'checking'
+                          ? 'Checking /health...'
+                          : 'Unavailable'}
                     </p>
-                    <p className="mt-1.5 text-sm font-semibold text-amber-300">
-                      Not Connected (Stage 3.2)
+                    <p className="break-all font-mono text-[11px] text-slate-400">
+                      {apiBaseUrl}
                     </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      No API endpoints or authentication services are called from this UI.
-                    </p>
+                    {status === 'online' && data ? (
+                      <p className="text-xs text-slate-400">
+                        AI configured: {data.ai_provider_configured ? 'Yes' : 'No (rule-based fallback)'} &bull; OCR initialized: {data.ocr_initialized ? 'Yes' : 'Lazy'}
+                      </p>
+                    ) : error ? (
+                      <p className="text-xs text-rose-300/90">{error}</p>
+                    ) : null}
                   </div>
 
                   <div className="rounded-xl border border-navy-700/70 bg-navy-950/60 p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Data Source
+                      Dashboard Telemetry Source
                     </p>
-                    <p className="mt-1.5 text-sm font-semibold text-cyan-300">
-                      Static Placeholder Catalog
+                    <p className="mt-1.5 text-sm font-semibold text-amber-300">
+                      Static Demo Data
                     </p>
                     <p className="mt-1 text-xs text-slate-400">
-                      All charts, metrics, alerts, and reports are demo entries.
+                      Dashboard KPIs, charts, alert queues, posture domains, and reports
+                      remain static demo entries. Message analysis, screenshot OCR, and
+                      emergency assistance call the live backend.
                     </p>
                   </div>
                 </div>

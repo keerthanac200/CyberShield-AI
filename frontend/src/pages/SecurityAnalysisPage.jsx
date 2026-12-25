@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Cpu,
+  ImageUp,
   Info,
   Layers,
+  MessageSquareWarning,
   ScanSearch,
   ShieldCheck,
 } from 'lucide-react';
@@ -15,6 +17,9 @@ import StatePanel from '../components/StatePanel.jsx';
 import SectionCard from '../components/SectionCard.jsx';
 import ThreatBreakdownCard from '../components/ThreatBreakdownCard.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
+import BackendStatusBadge from '../components/BackendStatusBadge.jsx';
+import MessageAnalyzerPanel from '../components/MessageAnalyzerPanel.jsx';
+import ScreenshotAnalyzerPanel from '../components/ScreenshotAnalyzerPanel.jsx';
 import { THREAT_CATEGORIES } from '../data/dashboardData.js';
 import { ANALYSIS_EXPLAINERS, SECURITY_DOMAINS } from '../data/pagesData.js';
 
@@ -33,6 +38,13 @@ const DOMAIN_STATUS_STYLES = {
 export default function SecurityAnalysisPage() {
   const [viewState, setViewState] = useState('ready');
   const [selectedDomainId, setSelectedDomainId] = useState(SECURITY_DOMAINS[0].id);
+  const [analyzerTab, setAnalyzerTab] = useState('message');
+  const [prefilledMessage, setPrefilledMessage] = useState('');
+
+  function handleSwitchToMessageAnalyzer(extractedText = '') {
+    setPrefilledMessage(extractedText || '');
+    setAnalyzerTab('message');
+  }
 
   const selectedDomain =
     SECURITY_DOMAINS.find((domain) => domain.id === selectedDomainId) ||
@@ -48,13 +60,89 @@ export default function SecurityAnalysisPage() {
       <PageHeaderBanner
         icon={ScanSearch}
         title="Security Analysis"
-        description="Explore sample posture domains, illustrative risk checks, and how CyberShield AI organizes signal evaluation. All scores and checks shown are static educational placeholders."
+        description="Run live scam analysis on suspicious messages or screenshots using the CyberShield AI backend. Posture domain cards below remain static illustrative demo data."
         badges={[
-          { label: 'Illustrative Posture View', tone: 'cyan' },
-          { label: 'No Live Scoring Engine', tone: 'amber' },
+          { label: 'Live Scam Analyzers', tone: 'cyan' },
+          { label: 'Posture Cards Are Demo Data', tone: 'amber' },
         ]}
-        actions={<ViewStateToggle value={viewState} onChange={setViewState} />}
+        actions={<BackendStatusBadge showRetry />}
       />
+
+      {/* Live API Scam Analyzers */}
+      <SectionCard>
+        <div className="flex flex-col gap-3 border-b border-navy-700/70 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-base font-semibold tracking-tight text-white">
+              Live Scam Analyzers
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Connected to CyberShield AI backend endpoints for text messages and
+              screenshot OCR scanning.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Choose analyzer mode"
+            className="inline-flex w-fit items-center gap-1 rounded-xl border border-navy-700/80 bg-navy-950/90 p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={analyzerTab === 'message'}
+              onClick={() => setAnalyzerTab('message')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                analyzerTab === 'message'
+                  ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm shadow-cyan-500/20'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <MessageSquareWarning className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Message Analyzer</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={analyzerTab === 'screenshot'}
+              onClick={() => setAnalyzerTab('screenshot')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                analyzerTab === 'screenshot'
+                  ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm shadow-cyan-500/20'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <ImageUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Screenshot Scanner</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5">
+          {analyzerTab === 'message' ? (
+            <MessageAnalyzerPanel initialMessage={prefilledMessage} />
+          ) : (
+            <ScreenshotAnalyzerPanel
+              onSwitchToMessageAnalyzer={handleSwitchToMessageAnalyzer}
+            />
+          )}
+        </div>
+      </SectionCard>
+
+      {/* Demo posture section heading + preview toggle */}
+      <div className="flex flex-col gap-3 border-t border-navy-700/70 pt-6 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold tracking-tight text-white">
+              Illustrative Posture Domains
+            </h3>
+            <DemoBadge label="Static Demo Data" tone="amber" />
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            Static educational posture checks and conceptual workflow &mdash; not live telemetry.
+          </p>
+        </div>
+        <ViewStateToggle value={viewState} onChange={setViewState} />
+      </div>
 
       {viewState === 'loading' ? (
         <StatePanel
@@ -69,7 +157,7 @@ export default function SecurityAnalysisPage() {
           variant="error"
           isPreviewState
           title="Simulated analysis service error"
-          description="Shows how an interrupted risk-scoring request will be surfaced honestly to the user when backend integration is added."
+          description="Shows how an interrupted posture-scoring request is surfaced clearly to the user. Live message and screenshot analysis are available above."
           actionLabel="Return to sample analysis"
           onAction={() => setViewState('ready')}
         />

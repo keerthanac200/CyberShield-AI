@@ -24,7 +24,14 @@ export const NAV_ITEMS = [
     label: 'Security Analysis',
     path: '/security-analysis',
     iconName: 'ScanSearch',
-    description: 'Planned posture & investigation view',
+    description: 'Live scam analyzers & demo posture view',
+  },
+  {
+    id: 'emergency',
+    label: 'Emergency Assistance',
+    path: '/emergency',
+    iconName: 'LifeBuoy',
+    description: 'Official helplines & incident response',
   },
   {
     id: 'reports',
@@ -53,7 +60,11 @@ export const PAGE_METADATA = {
   },
   '/security-analysis': {
     title: 'Security Analysis',
-    subtitle: 'Illustrative posture domains • Static placeholder data',
+    subtitle: 'Live message & screenshot analyzers • Demo posture domains',
+  },
+  '/emergency': {
+    title: 'Emergency Assistance',
+    subtitle: 'Verified official resources & incident response • Live API',
   },
   '/reports': {
     title: 'Reports',

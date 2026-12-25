@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Menu, Search, User, X } from 'lucide-react';
 import DemoBadge from './DemoBadge.jsx';
+import BackendStatusBadge from './BackendStatusBadge.jsx';
 
 export default function Topbar({
   title,
@@ -77,7 +78,8 @@ export default function Topbar({
             )}
           </div>
 
-          <DemoBadge label="Demo Mode" tone="amber" className="hidden xl:inline-flex" />
+          <BackendStatusBadge className="hidden lg:inline-flex" showRetry />
+          <DemoBadge label="Demo Metrics" tone="amber" className="hidden xl:inline-flex" />
 
           {/* Notification bell popover */}
           <div className="relative" ref={popoverRef}>
