@@ -1,8 +1,6 @@
 # CyberShield AI Backend - Tested & Pinned Runtime Dependencies (Python 3.14.7)
-# Platform note: EasyOCR depends on PyTorch/Torchvision CPU wheels, numpy, scipy,
-# scikit-image, and opencv-python-headless. The index URL below ensures pip can
-# resolve the pinned CPU-only PyTorch wheels on Windows and Linux without CUDA.
---extra-index-url https://download.pytorch.org/whl/cpu
+# OCR migrated from EasyOCR/PyTorch to RapidOCR + ONNX Runtime CPU to eliminate
+# PyTorch runtime overhead and runtime model downloads on memory-limited hosts.
 
 # Core Web Framework & API
 fastapi==0.168.4
@@ -12,17 +10,19 @@ httpx==0.29.0
 python-dotenv==1.2.4
 python-multipart==0.0.37
 
-# Image Processing & OCR
+# Image Processing & OCR (ONNX Runtime CPU, bundled PP-OCRv6 models)
 pillow==13.0.0
-torch==2.16.0+cpu
-torchvision==0.29.2+cpu
-easyocr==1.7.2
+rapidocr==3.10.1
+onnxruntime==1.32.0
 opencv-python-headless==5.1.0.95
-scipy==1.18.1
 numpy==2.5.5
-scikit-image==0.26.0
-python-bidi==0.6.12
-PyYAML==6.0.5
-shapely==2.2.0
 pyclipper==1.4.0
-ninja==1.13.2
+shapely==2.2.0
+PyYAML==6.0.5
+omegaconf==2.4.0
+requests==2.34.2
+colorlog==6.12.0
+six==1.17.0
+tqdm==4.70.2
+flatbuffers==26.12.11
+protobuf==7.37.1

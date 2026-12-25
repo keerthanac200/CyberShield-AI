@@ -35,11 +35,13 @@ Copy-Item .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-## Key OCR Environment Options
+## Key OCR Environment Options (RapidOCR + ONNX Runtime CPU)
 
-- `OCR_MAX_SIDE_PX` (default `1600`) — downscales larger screenshots before OCR while preserving aspect ratio (never upscales small images); also sets `canvas_size`.
-- `OCR_MAX_CONCURRENCY` (default `1`) — limits simultaneous OCR inference calls on CPU without blocking the FastAPI event loop.
-- `OCR_WARMUP_ON_STARTUP` (default `false`) — set `true` in production to pre-load EasyOCR at startup instead of waiting on the first screenshot request.
+- `OCR_MAX_SIDE_PX` (default `1280`) — downscales larger screenshots before OCR while preserving aspect ratio (never upscales small images).
+- `OCR_USE_CLS` (default `false`) — skips angle classifier on upright screenshots to lower peak RAM.
+- `OCR_INTRA_OP_THREADS` / `OCR_INTER_OP_THREADS` (default `1` / `1`) — conservative ONNX Runtime CPU thread limits.
+- `OCR_MAX_CONCURRENCY` (default `1`) — limits simultaneous OCR inference calls without blocking the FastAPI event loop.
+- `OCR_WARMUP_ON_STARTUP` (default `false`) — keeps startup fast and avoids eager OCR memory use.
 
 ## Run Tests
 

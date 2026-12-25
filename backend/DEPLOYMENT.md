@@ -116,12 +116,23 @@ docker run --rm -p 8000:8000 \
 
 ---
 
-## 7. EasyOCR First-Use Model Download Behavior
+## 7. RapidOCR (ONNX Runtime CPU) Behavior & Peak RSS Measurement
 
-- **Fast startup:** EasyOCR and PyTorch are **not** imported when FastAPI starts (`ocr_initialized: false` on `/health`).
-- **Lazy initialization:** On the first `POST /api/v1/analyze/screenshot` request, a single cached `easyocr.Reader` is initialized thread-safely in CPU mode.
-- **Model weights:** On the first real OCR request with an empty cache, EasyOCR downloads English model weights into `EASYOCR_MODULE_PATH` (or `~/.EasyOCR`).
-- **Production tip:** Mount a persistent volume at `/home/appuser/.EasyOCR` in Docker so weights survive container restarts. In strictly offline environments, pre-populate that directory before serving screenshot requests.
+- **Fast startup & zero runtime downloads:** RapidOCR (`rapidocr==3.10.1`) bundles lightweight PP-OCRv6 ONNX models (~30.3 MB total) inside the package — no PyTorch dependency and no runtime weight download spike.
+- **Lazy initialization:** Neither `rapidocr` nor `onnxruntime` is imported when FastAPI starts (`ocr_initialized: false` on `/health`).
+- **Low-memory defaults** (for 512 MB containers like Render):
+  - `OCR_MAX_SIDE_PX=1280` (downscale-only LANCZOS resize)
+  - `OCR_USE_CLS=false` (skips angle classifier on upright screenshots)
+  - `OCR_INTRA_OP_THREADS=1`, `OCR_INTER_OP_THREADS=1`, `enable_cpu_mem_arena=False`
+  - `OCR_MAX_CONCURRENCY=1` (strict single-request inference)
+  - `OCR_WARMUP_ON_STARTUP=false`
+
+### Measuring Peak RSS on Linux / Render
+Windows Working Set measurements are **not** equivalent to Linux container RSS. On Render/Linux, measure true peak RSS directly:
+
+```bash
+python -c "import asyncio, resource; from app.services.ocr_service import extract_text_from_image; img = open('sample.png', 'rb').read(); print('before_mb:', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024); txt = asyncio.run(extract_text_from_image(img)); print('after_peak_mb:', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 'chars:', len(txt))"
+```
 
 ---
 

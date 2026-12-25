@@ -1,10 +1,11 @@
-"""Tests for the lazy-loaded EasyOCR service and screenshot analysis endpoint."""
+"""Tests for the lazy-loaded RapidOCR (ONNX Runtime CPU) service and screenshot endpoint."""
 
 import asyncio
 import io
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -28,7 +29,7 @@ def _make_image_bytes(fmt: str = "PNG", size: tuple[int, int] = (64, 32)) -> byt
 
 
 class TestOCRServiceUnit(unittest.TestCase):
-    """Unit tests for safe decoding, lazy caching, and error handling in ocr_service."""
+    """Unit tests for safe decoding, lazy caching, config, and error handling in ocr_service."""
 
     def setUp(self) -> None:
         self._original_reader = ocr_service._reader
@@ -57,6 +58,27 @@ class TestOCRServiceUnit(unittest.TestCase):
         self.assertEqual(create_mock.call_count, 1)
         self.assertTrue(all(item is fake_reader for item in results))
 
+    def test_rapidocr_params_are_cpu_only_and_memory_conscious(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "OCR_MAX_SIDE_PX": "1280",
+                "OCR_USE_CLS": "false",
+                "OCR_INTRA_OP_THREADS": "1",
+                "OCR_INTER_OP_THREADS": "1",
+            },
+        ):
+            params = ocr_service._build_rapidocr_params()
+
+        self.assertFalse(params["EngineConfig.onnxruntime.use_cuda"])
+        self.assertFalse(params["EngineConfig.onnxruntime.enable_cpu_mem_arena"])
+        self.assertEqual(params["EngineConfig.onnxruntime.intra_op_num_threads"], 1)
+        self.assertEqual(params["EngineConfig.onnxruntime.inter_op_num_threads"], 1)
+        self.assertEqual(params["Global.max_side_len"], 1280)
+        self.assertFalse(params["Global.use_cls"])
+        self.assertTrue(params["Global.use_det"])
+        self.assertTrue(params["Global.use_rec"])
+
     def test_corrupted_image_raises_invalid_image_error(self) -> None:
         corrupted = b"\x89PNG\r\n\x1a\nnot-a-valid-png-body"
         with self.assertRaises(InvalidImageError) as ctx:
@@ -73,30 +95,36 @@ class TestOCRServiceUnit(unittest.TestCase):
     def test_ocr_initialization_failure_raises_clean_error(self) -> None:
         with patch(
             "app.services.ocr_service._create_reader",
-            side_effect=RuntimeError("secret model download trace"),
+            side_effect=RuntimeError("secret model init trace"),
         ):
             with self.assertRaises(OCRInitializationError):
                 ocr_service._get_reader()
 
     def test_ocr_processing_failure_raises_clean_error(self) -> None:
-        fake_reader = MagicMock()
-        fake_reader.readtext.side_effect = RuntimeError("internal torch crash")
+        fake_reader = MagicMock(side_effect=RuntimeError("internal onnxruntime crash"))
         ocr_service._reader = fake_reader
         png_bytes = _make_image_bytes("PNG")
         with self.assertRaises(OCRProcessingError):
             ocr_service._run_ocr_sync(png_bytes)
 
-    def test_normalize_ocr_output_handles_strings_and_tuples(self) -> None:
+    def test_normalize_ocr_output_handles_rapidocr_object_strings_and_tuples(self) -> None:
+        self.assertEqual(
+            ocr_service._normalize_ocr_output(SimpleNamespace(txts=("Line one", "  line two  "))),
+            "Line one line two",
+        )
+        self.assertEqual(ocr_service._normalize_ocr_output(SimpleNamespace(txts=None)), "")
+        self.assertEqual(ocr_service._normalize_ocr_output(SimpleNamespace(txts=())), "")
         self.assertEqual(ocr_service._normalize_ocr_output(["Hello", "  world  "]), "Hello world")
         self.assertEqual(
             ocr_service._normalize_ocr_output([([[0, 0]], "Share OTP", 0.99)]),
             "Share OTP",
         )
         self.assertEqual(ocr_service._normalize_ocr_output([]), "")
+        self.assertEqual(ocr_service._normalize_ocr_output(None), "")
 
     def test_small_image_is_not_upscaled(self) -> None:
         small_bytes = _make_image_bytes("PNG", size=(600, 250))
-        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "1600"}):
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "1280"}):
             array, orig_size, proc_size = ocr_service._prepare_image_for_ocr(small_bytes)
         self.assertEqual(orig_size, (600, 250))
         self.assertEqual(proc_size, (600, 250))
@@ -115,33 +143,46 @@ class TestOCRServiceUnit(unittest.TestCase):
 
     def test_rgb_image_avoids_redundant_convert_copy(self) -> None:
         rgb_bytes = _make_image_bytes("PNG", size=(200, 100))
-        with patch.object(Image.Image, "convert", side_effect=AssertionError("convert() should not be called on RGB")):
+        with patch.object(
+            Image.Image,
+            "convert",
+            side_effect=AssertionError("convert() should not be called on RGB"),
+        ):
             array, _, _ = ocr_service._prepare_image_for_ocr(rgb_bytes)
         self.assertEqual(array.shape, (100, 200, 3))
 
-    def test_readtext_receives_expected_canvas_size_and_safe_timing_log(self) -> None:
-        fake_reader = MagicMock()
-        fake_reader.readtext.return_value = ["SECRET_OTP_123456"]
+    def test_engine_receives_rgb_pil_image_and_logs_safe_metrics(self) -> None:
+        seen_modes: list[str] = []
+
+        def fake_call(img: Image.Image) -> SimpleNamespace:
+            self.assertIsInstance(img, Image.Image)
+            seen_modes.append(img.mode)
+            return SimpleNamespace(txts=("SECRET_OTP_123456",))
+
+        fake_reader = MagicMock(side_effect=fake_call)
         ocr_service._reader = fake_reader
         png_bytes = _make_image_bytes("PNG", size=(400, 200))
 
-        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "1600"}), self.assertLogs(
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "1280"}), self.assertLogs(
             "app.services.ocr_service", level="INFO"
         ) as logs:
             text = ocr_service._run_ocr_sync(png_bytes)
 
         self.assertEqual(text, "SECRET_OTP_123456")
-        _, kwargs = fake_reader.readtext.call_args
-        self.assertEqual(kwargs["canvas_size"], 1600)
-        self.assertEqual(kwargs["detail"], 0)
-        self.assertTrue(kwargs["paragraph"])
+        self.assertEqual(seen_modes, ["RGB"])
 
         joined_logs = "\n".join(logs.output)
-        self.assertIn("ocr_metrics", joined_logs)
+        self.assertIn("ocr_metrics engine=rapidocr", joined_logs)
         self.assertIn("preprocess_ms=", joined_logs)
         self.assertIn("ocr_ms=", joined_logs)
         self.assertIn("total_ms=", joined_logs)
         self.assertNotIn("SECRET_OTP_123456", joined_logs)
+
+    def test_empty_ocr_result_returns_empty_string(self) -> None:
+        fake_reader = MagicMock(return_value=SimpleNamespace(txts=()))
+        ocr_service._reader = fake_reader
+        png_bytes = _make_image_bytes("PNG", size=(100, 50))
+        self.assertEqual(ocr_service._run_ocr_sync(png_bytes), "")
 
     def test_warmup_configuration(self) -> None:
         create_mock = MagicMock(return_value=MagicMock())
@@ -301,14 +342,14 @@ class TestScreenshotEndpointIntegration(unittest.TestCase):
         png_bytes = _make_image_bytes("PNG")
         with patch(
             "app.api.routes.screenshot.extract_text_from_image",
-            new=AsyncMock(side_effect=OCRProcessingError("torch internal error")),
+            new=AsyncMock(side_effect=OCRProcessingError("onnx internal error")),
         ):
             response = self.client.post(
                 "/api/v1/analyze/screenshot",
                 files={"file": ("test.png", png_bytes, "image/png")},
             )
         self.assertEqual(response.status_code, 500)
-        self.assertNotIn("torch internal error", response.text)
+        self.assertNotIn("onnx internal error", response.text)
 
 
 if __name__ == "__main__":

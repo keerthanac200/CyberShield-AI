@@ -1,5 +1,5 @@
 # Production-ready container image for CyberShield AI Backend
-# Matches the tested Python 3.14 runtime and uses CPU-only PyTorch wheels.
+# Uses RapidOCR + ONNX Runtime CPU (bundled PP-OCRv6 models; no PyTorch/downloads).
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,17 +8,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_HOST=0.0.0.0 \
     APP_PORT=8000 \
     OCR_GPU=false \
-    EASYOCR_MODULE_PATH=/home/appuser/.EasyOCR
+    OCR_MAX_SIDE_PX=1280 \
+    OCR_USE_CLS=false \
+    OCR_INTRA_OP_THREADS=1 \
+    OCR_INTER_OP_THREADS=1 \
+    OCR_MAX_CONCURRENCY=1 \
+    OCR_WARMUP_ON_STARTUP=false
 
-# Minimal runtime system libraries required for headless OpenCV / PyTorch CPU
+# Minimal runtime system libraries required for headless OpenCV / ONNX Runtime CPU
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user and prepare writable cache directory for optional first-use OCR weights
 RUN useradd --create-home --shell /bin/sh appuser \
-    && mkdir -p /app /home/appuser/.EasyOCR \
-    && chown -R appuser:appuser /app /home/appuser/.EasyOCR
+    && mkdir -p /app \
+    && chown -R appuser:appuser /app
 
 WORKDIR /app
 
