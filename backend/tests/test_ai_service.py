@@ -245,16 +245,195 @@ class TestCentralizedAIService(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.is_fallback)
 
     async def test_gemini_rate_limit_falls_back(self) -> None:
+        attempts = 0
+
         def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
             return httpx.Response(status_code=429, json={"error": {"message": "Quota exceeded"}}, request=req)
 
         transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_MAX_RETRIES": "2", "GEMINI_RETRY_BASE_SECONDS": "0.05", "GEMINI_RETRY_MAX_SECONDS": "0.1"}
         async with httpx.AsyncClient(transport=transport) as client:
-            with patch.dict(os.environ, _GEMINI_ENV):
+            with patch.dict(os.environ, env), patch("app.services.gemini_service.asyncio.sleep", new=AsyncMock()):
                 result = await ai_service.analyze_text("Share your OTP now", http_client=client)
 
         self.assertEqual(result.analysis_provider, AnalysisProvider.RULE_BASED)
         self.assertTrue(result.is_fallback)
+        self.assertEqual(attempts, 3)
+
+    async def test_gemini_503_retries_then_succeeds(self) -> None:
+        attempts = 0
+        gemini_payload = {
+            "risk_level": "high",
+            "risk_score": 80,
+            "suspicious_indicators": ["OTP request"],
+            "explanation": "Recovered on retry.",
+            "recommended_actions": ["Do not share OTP."],
+        }
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(
+                    status_code=503,
+                    headers={"Retry-After": "1"},
+                    json={"error": {"message": "High demand"}},
+                    request=req,
+                )
+            return _mock_gemini_response(gemini_payload)
+
+        sleep_mock = AsyncMock()
+        transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_MAX_RETRIES": "2", "GEMINI_MAX_TOTAL_TIMEOUT_SECONDS": "10"}
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, env), patch("app.services.gemini_service.asyncio.sleep", new=sleep_mock):
+                result = await ai_service.analyze_text("Share your OTP", http_client=client)
+
+        self.assertEqual(attempts, 2)
+        sleep_mock.assert_awaited_once_with(1.0)
+        self.assertEqual(result.analysis_provider, AnalysisProvider.GEMINI)
+        self.assertFalse(result.is_fallback)
+        self.assertEqual(result.risk_score, 80)
+
+    async def test_gemini_503_exhausts_retries_and_falls_back(self) -> None:
+        attempts = 0
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(
+                status_code=503,
+                json={"error": {"message": "High demand spike"}},
+                request=req,
+            )
+
+        sleep_mock = AsyncMock()
+        transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_MAX_RETRIES": "2", "GEMINI_RETRY_BASE_SECONDS": "0.05", "GEMINI_RETRY_MAX_SECONDS": "0.1"}
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, env), patch("app.services.gemini_service.asyncio.sleep", new=sleep_mock):
+                result = await ai_service.analyze_text("Share your OTP immediately", http_client=client)
+
+        self.assertEqual(attempts, 3)  # 1 initial + 2 retries
+        self.assertEqual(sleep_mock.await_count, 2)
+        self.assertEqual(result.analysis_provider, AnalysisProvider.RULE_BASED)
+        self.assertTrue(result.is_fallback)
+
+    async def test_gemini_retry_limit_enforced_and_retry_after_exceeding_budget_skips_sleep(self) -> None:
+        attempts = 0
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(
+                status_code=429,
+                headers={"Retry-After": "999"},
+                json={"error": {"message": "Rate limited"}},
+                request=req,
+            )
+
+        sleep_mock = AsyncMock()
+        transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_MAX_RETRIES": "2", "GEMINI_MAX_TOTAL_TIMEOUT_SECONDS": "5"}
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, env), patch("app.services.gemini_service.asyncio.sleep", new=sleep_mock):
+                result = await ai_service.analyze_text("Share OTP", http_client=client)
+
+        self.assertEqual(attempts, 1)
+        sleep_mock.assert_not_awaited()
+        self.assertEqual(result.analysis_provider, AnalysisProvider.RULE_BASED)
+        self.assertTrue(result.is_fallback)
+
+    async def test_gemini_invalid_api_key_does_not_retry_or_leak_secret(self) -> None:
+        attempts = 0
+        secret_key = "SUPER_SECRET_INVALID_GEMINI_KEY_XYZ"
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(
+                status_code=403,
+                json={"error": {"message": f"API key {secret_key} invalid"}},
+                request=req,
+            )
+
+        transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_API_KEY": secret_key, "GEMINI_MAX_RETRIES": "3"}
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, env), self.assertLogs(
+                "app.services.gemini_service", level="WARNING"
+            ) as logs:
+                result = await ai_service.analyze_text("Pay registration fee now", http_client=client)
+
+        self.assertEqual(attempts, 1)  # Must never retry auth errors.
+        self.assertEqual(result.analysis_provider, AnalysisProvider.RULE_BASED)
+        self.assertTrue(result.is_fallback)
+        joined_logs = "\n".join(logs.output)
+        self.assertNotIn(secret_key, joined_logs)
+        self.assertNotIn("x-goog-api-key", joined_logs.lower())
+        self.assertNotIn(secret_key, result.explanation)
+
+    async def test_gemini_connect_timeout_retries_and_falls_back(self) -> None:
+        attempts = 0
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            raise httpx.ConnectTimeout("connect timed out", request=req)
+
+        transport = httpx.MockTransport(handler)
+        env = {**_GEMINI_ENV, "GEMINI_MAX_RETRIES": "1", "GEMINI_RETRY_BASE_SECONDS": "0.05", "GEMINI_RETRY_MAX_SECONDS": "0.1"}
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, env), patch("app.services.gemini_service.asyncio.sleep", new=AsyncMock()):
+                result = await ai_service.analyze_text("Share your OTP", http_client=client)
+
+        self.assertEqual(attempts, 2)
+        self.assertEqual(result.analysis_provider, AnalysisProvider.RULE_BASED)
+        self.assertTrue(result.is_fallback)
+
+    async def test_gemini_skips_thought_parts_and_sends_thinking_config_only_when_set(self) -> None:
+        captured_bodies: list[dict] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            captured_bodies.append(json.loads(req.content.decode("utf-8")))
+            payload = {
+                "risk_level": "medium",
+                "risk_score": 45,
+                "suspicious_indicators": ["Urgent tone"],
+                "explanation": "Parsed non-thought part cleanly.",
+                "recommended_actions": ["Verify sender."],
+            }
+            return httpx.Response(
+                status_code=200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"thought": True, "text": "Internal reasoning here"},
+                                    {"text": json.dumps(payload)},
+                                ]
+                            }
+                        }
+                    ]
+                },
+                request=req,
+            )
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, {**_GEMINI_ENV, "GEMINI_THINKING_LEVEL": "low"}):
+                result = await ai_service.analyze_text("Act now!", http_client=client)
+            with patch.dict(os.environ, {**_GEMINI_ENV, "GEMINI_THINKING_LEVEL": ""}):
+                await ai_service.analyze_text("Act now!", http_client=client)
+
+        self.assertEqual(result.analysis_provider, AnalysisProvider.GEMINI)
+        self.assertEqual(result.risk_score, 45)
+        self.assertEqual(captured_bodies[0]["generationConfig"]["thinkingConfig"], {"thinkingLevel": "LOW"})
+        self.assertEqual(captured_bodies[0]["generationConfig"]["maxOutputTokens"], 1024)
+        self.assertNotIn("thinkingConfig", captured_bodies[1]["generationConfig"])
 
     async def test_gemini_server_error_falls_back(self) -> None:
         def handler(req: httpx.Request) -> httpx.Response:

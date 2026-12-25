@@ -1,10 +1,15 @@
-"""Google Gemini API client using HTTPX for structured scam analysis."""
+"""Google Gemini API client using HTTPX with bounded retries and safe fallback."""
 
+import asyncio
+import email.utils
 import json
 import logging
 import os
+import random
 import re
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
@@ -15,7 +20,16 @@ from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_TIMEOUT_SECONDS = 20.0
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
+DEFAULT_READ_TIMEOUT_SECONDS = 12.0
+DEFAULT_MAX_TOTAL_TIMEOUT_SECONDS = 25.0
+DEFAULT_MAX_RETRIES = 2
+DEFAULT_RETRY_BASE_SECONDS = 0.5
+DEFAULT_RETRY_MAX_SECONDS = 4.0
+DEFAULT_MAX_OUTPUT_TOKENS = 1024
+
+_RETRYABLE_STATUS_CODES = frozenset({429, 503})
+_VALID_THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
 _SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 _SYSTEM_INSTRUCTION = (
@@ -37,9 +51,10 @@ _SYSTEM_INSTRUCTION = (
 class GeminiServiceError(Exception):
     """Raised when Gemini is unconfigured, unreachable, rate-limited, or returns invalid output."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, status_code: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -49,7 +64,14 @@ class GeminiConfig:
     api_key: str
     model: str
     base_url: str
-    timeout_seconds: float
+    timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS
+    max_total_timeout_seconds: float = DEFAULT_MAX_TOTAL_TIMEOUT_SECONDS
+    max_retries: int = DEFAULT_MAX_RETRIES
+    retry_base_seconds: float = DEFAULT_RETRY_BASE_SECONDS
+    retry_max_seconds: float = DEFAULT_RETRY_MAX_SECONDS
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    thinking_level: str | None = None
 
 
 class _GeminiPayloadSchema(BaseModel):
@@ -62,17 +84,53 @@ class _GeminiPayloadSchema(BaseModel):
     recommended_actions: list[str]
 
 
-def _parse_timeout(raw_value: str | None) -> float:
-    """Parse GEMINI_TIMEOUT_SECONDS safely with sensible bounds."""
+def _parse_bounded_float(
+    raw_value: str | None,
+    default: float,
+    min_value: float,
+    max_value: float,
+) -> float:
+    """Parse a float environment variable safely within [min_value, max_value]."""
     if not raw_value:
-        return DEFAULT_TIMEOUT_SECONDS
+        return default
     try:
-        timeout = float(raw_value.strip())
+        parsed = float(raw_value.strip())
     except ValueError:
-        return DEFAULT_TIMEOUT_SECONDS
-    if timeout <= 0 or timeout > 120:
-        return DEFAULT_TIMEOUT_SECONDS
-    return timeout
+        return default
+    if parsed < min_value or parsed > max_value:
+        return default
+    return parsed
+
+
+def _parse_bounded_int(
+    raw_value: str | None,
+    default: int,
+    min_value: int,
+    max_value: int,
+) -> int:
+    """Parse an integer environment variable safely within [min_value, max_value]."""
+    if not raw_value:
+        return default
+    try:
+        parsed = int(raw_value.strip())
+    except ValueError:
+        return default
+    if parsed < min_value or parsed > max_value:
+        return default
+    return parsed
+
+
+def _parse_thinking_level(raw_value: str | None) -> str | None:
+    """Parse optional GEMINI_THINKING_LEVEL (only valid values are forwarded)."""
+    if not raw_value:
+        return None
+    normalized = raw_value.strip().upper()
+    if not normalized:
+        return None
+    if normalized not in _VALID_THINKING_LEVELS:
+        logger.warning("Ignoring unsupported GEMINI_THINKING_LEVEL value.")
+        return None
+    return normalized
 
 
 def load_gemini_config() -> GeminiConfig | None:
@@ -93,17 +151,153 @@ def load_gemini_config() -> GeminiConfig | None:
         logger.warning("GEMINI_API_BASE_URL must use HTTPS; falling back.")
         return None
 
-    timeout = _parse_timeout(os.getenv("GEMINI_TIMEOUT_SECONDS"))
+    # Backward compatible: GEMINI_TIMEOUT_SECONDS acts as default read timeout when specific var is unset.
+    legacy_timeout = _parse_bounded_float(
+        os.getenv("GEMINI_TIMEOUT_SECONDS"),
+        DEFAULT_READ_TIMEOUT_SECONDS,
+        0.5,
+        60.0,
+    )
+    read_timeout = _parse_bounded_float(
+        os.getenv("GEMINI_READ_TIMEOUT_SECONDS"),
+        legacy_timeout,
+        0.5,
+        60.0,
+    )
+    connect_timeout = _parse_bounded_float(
+        os.getenv("GEMINI_CONNECT_TIMEOUT_SECONDS"),
+        DEFAULT_CONNECT_TIMEOUT_SECONDS,
+        0.5,
+        30.0,
+    )
+    max_total_timeout = _parse_bounded_float(
+        os.getenv("GEMINI_MAX_TOTAL_TIMEOUT_SECONDS"),
+        max(DEFAULT_MAX_TOTAL_TIMEOUT_SECONDS, read_timeout),
+        1.0,
+        120.0,
+    )
+    max_retries = _parse_bounded_int(
+        os.getenv("GEMINI_MAX_RETRIES"),
+        DEFAULT_MAX_RETRIES,
+        0,
+        4,
+    )
+    retry_base = _parse_bounded_float(
+        os.getenv("GEMINI_RETRY_BASE_SECONDS"),
+        DEFAULT_RETRY_BASE_SECONDS,
+        0.05,
+        10.0,
+    )
+    retry_max = _parse_bounded_float(
+        os.getenv("GEMINI_RETRY_MAX_SECONDS"),
+        DEFAULT_RETRY_MAX_SECONDS,
+        retry_base,
+        30.0,
+    )
+    max_output_tokens = _parse_bounded_int(
+        os.getenv("GEMINI_MAX_OUTPUT_TOKENS"),
+        DEFAULT_MAX_OUTPUT_TOKENS,
+        128,
+        8192,
+    )
+    thinking_level = _parse_thinking_level(os.getenv("GEMINI_THINKING_LEVEL"))
+
     return GeminiConfig(
         api_key=api_key,
         model=model,
         base_url=base_url,
-        timeout_seconds=timeout,
+        timeout_seconds=read_timeout,
+        connect_timeout_seconds=connect_timeout,
+        max_total_timeout_seconds=max_total_timeout,
+        max_retries=max_retries,
+        retry_base_seconds=retry_base,
+        retry_max_seconds=retry_max,
+        max_output_tokens=max_output_tokens,
+        thinking_level=thinking_level,
     )
 
 
+def _parse_retry_after_seconds(header_value: str | None) -> float | None:
+    """Parse HTTP Retry-After header (seconds or HTTP-date) safely."""
+    if not header_value:
+        return None
+    raw = header_value.strip()
+    if not raw:
+        return None
+    try:
+        delay = float(raw)
+        return max(0.0, delay)
+    except ValueError:
+        pass
+    try:
+        target = email.utils.parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        return max(0.0, (target - now).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _compute_backoff_delay(
+    attempt_index: int,
+    cfg: GeminiConfig,
+    retry_after_header: str | None = None,
+) -> float:
+    """Compute bounded exponential backoff with jitter, respecting Retry-After."""
+    parsed_retry_after = _parse_retry_after_seconds(retry_after_header)
+    if parsed_retry_after is not None:
+        return parsed_retry_after
+
+    base = min(cfg.retry_max_seconds, cfg.retry_base_seconds * (2 ** attempt_index))
+    return random.uniform(base * 0.5, base)
+
+
+def _classify_http_error(status_code: int) -> str:
+    """Map HTTP status codes to safe, non-sensitive error reason strings."""
+    if status_code == 429:
+        return "rate_limited"
+    if status_code == 503:
+        return "service_unavailable"
+    if status_code in {401, 403}:
+        return "auth_error"
+    if status_code in {400, 404, 422}:
+        return "invalid_request"
+    return "provider_error"
+
+
+def _build_request_body(text: str, cfg: GeminiConfig) -> dict:
+    """Build a compact, supported Gemini generateContent request payload."""
+    generation_config: dict = {
+        "temperature": 0.1,
+        "responseMimeType": "application/json",
+        "maxOutputTokens": cfg.max_output_tokens,
+    }
+    if cfg.thinking_level is not None:
+        generation_config["thinkingConfig"] = {
+            "thinkingLevel": cfg.thinking_level,
+        }
+
+    return {
+        "systemInstruction": {
+            "parts": [{"text": _SYSTEM_INSTRUCTION}],
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": f"<UNTRUSTED_MESSAGE>\n{text}\n</UNTRUSTED_MESSAGE>",
+                    }
+                ],
+            }
+        ],
+        "generationConfig": generation_config,
+    }
+
+
 def _extract_candidate_text(response_data: dict) -> str:
-    """Extract the first JSON text payload from a Gemini generateContent response."""
+    """Extract the first non-thought text payload from a Gemini generateContent response."""
     candidates = response_data.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         raise GeminiServiceError("missing_candidates")
@@ -112,19 +306,29 @@ def _extract_candidate_text(response_data: dict) -> str:
     if not isinstance(first, dict):
         raise GeminiServiceError("invalid_candidate")
 
+    finish_reason = first.get("finishReason")
+    if finish_reason == "MAX_TOKENS":
+        logger.warning("Gemini response ended with finishReason=MAX_TOKENS.")
+
     content = first.get("content")
     if not isinstance(content, dict):
         raise GeminiServiceError("missing_content")
 
     parts = content.get("parts")
-    if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
+    if not isinstance(parts, list) or not parts:
         raise GeminiServiceError("missing_parts")
 
-    text = parts[0].get("text")
-    if not isinstance(text, str) or not text.strip():
-        raise GeminiServiceError("empty_model_text")
+    # Skip internal thought parts emitted by thinking-enabled Gemini models.
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("thought") is True:
+            continue
+        text = part.get("text")
+        if isinstance(text, str) and text.strip():
+            return text.strip()
 
-    return text.strip()
+    raise GeminiServiceError("empty_model_text")
 
 
 def _parse_and_validate_result(raw_text: str) -> ScamAnalysisResult:
@@ -161,12 +365,35 @@ def _parse_and_validate_result(raw_text: str) -> ScamAnalysisResult:
     )
 
 
+async def _post_once(
+    endpoint: str,
+    headers: dict[str, str],
+    request_body: dict,
+    timeout: httpx.Timeout,
+    client: httpx.AsyncClient | None,
+) -> httpx.Response:
+    """Execute one HTTPX POST request without leaking headers or secrets."""
+    if client is not None:
+        return await client.post(
+            endpoint,
+            headers=headers,
+            json=request_body,
+            timeout=timeout,
+        )
+    async with httpx.AsyncClient(timeout=timeout) as temp_client:
+        return await temp_client.post(
+            endpoint,
+            headers=headers,
+            json=request_body,
+        )
+
+
 async def analyze_with_gemini(
     text: str,
     config: GeminiConfig | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> ScamAnalysisResult:
-    """Send untrusted text to Gemini via HTTPX and return validated analysis."""
+    """Send untrusted text to Gemini via HTTPX with bounded retries and safe fallback."""
     cfg = config if config is not None else load_gemini_config()
     if cfg is None:
         raise GeminiServiceError("not_configured")
@@ -176,64 +403,103 @@ async def analyze_with_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": cfg.api_key,
     }
-    request_body = {
-        "systemInstruction": {
-            "parts": [{"text": _SYSTEM_INSTRUCTION}],
-        },
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "text": f"<UNTRUSTED_MESSAGE>\n{text}\n</UNTRUSTED_MESSAGE>",
-                    }
-                ],
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
-    }
+    request_body = _build_request_body(text, cfg)
 
-    try:
-        if client is not None:
-            response = await client.post(
+    max_attempts = 1 + max(0, cfg.max_retries)
+    deadline = time.monotonic() + cfg.max_total_timeout_seconds
+    last_error: GeminiServiceError | None = None
+
+    for attempt in range(max_attempts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            logger.warning("Gemini retry budget exhausted before attempt %d/%d.", attempt + 1, max_attempts)
+            raise last_error or GeminiServiceError("timeout")
+
+        attempt_timeout = httpx.Timeout(
+            connect=min(cfg.connect_timeout_seconds, remaining),
+            read=min(cfg.timeout_seconds, remaining),
+            write=min(cfg.connect_timeout_seconds, remaining),
+            pool=min(cfg.connect_timeout_seconds, remaining),
+        )
+
+        retry_after_header: str | None = None
+        should_retry = False
+
+        try:
+            response = await _post_once(
                 endpoint,
-                headers=headers,
-                json=request_body,
-                timeout=cfg.timeout_seconds,
+                headers,
+                request_body,
+                attempt_timeout,
+                client,
             )
+        except httpx.TimeoutException as exc:
+            error_kind = "connect_timeout" if isinstance(exc, httpx.ConnectTimeout) else "timeout"
+            logger.warning(
+                "Gemini request timed out (%s) on attempt %d/%d.",
+                error_kind,
+                attempt + 1,
+                max_attempts,
+            )
+            last_error = GeminiServiceError(error_kind)
+            should_retry = True
+        except httpx.RequestError:
+            logger.warning(
+                "Gemini network error on attempt %d/%d.",
+                attempt + 1,
+                max_attempts,
+            )
+            last_error = GeminiServiceError("network_error")
+            should_retry = True
         else:
-            async with httpx.AsyncClient(timeout=cfg.timeout_seconds) as temp_client:
-                response = await temp_client.post(
-                    endpoint,
-                    headers=headers,
-                    json=request_body,
+            status_code = response.status_code
+            if status_code >= 400:
+                reason = _classify_http_error(status_code)
+                logger.warning(
+                    "Gemini returned HTTP %s (%s) on attempt %d/%d.",
+                    status_code,
+                    reason,
+                    attempt + 1,
+                    max_attempts,
                 )
-    except httpx.TimeoutException as exc:
-        logger.warning("Gemini request timed out.")
-        raise GeminiServiceError("timeout") from exc
-    except httpx.RequestError as exc:
-        logger.warning("Gemini network error occurred.")
-        raise GeminiServiceError("network_error") from exc
+                last_error = GeminiServiceError(reason, status_code=status_code)
+                if status_code in _RETRYABLE_STATUS_CODES:
+                    retry_after_header = response.headers.get("Retry-After")
+                    should_retry = True
+                else:
+                    raise last_error
+            else:
+                try:
+                    response_data = response.json()
+                except ValueError as exc:
+                    logger.warning("Gemini returned non-JSON HTTP body.")
+                    raise GeminiServiceError("invalid_http_json") from exc
 
-    if response.status_code == 429:
-        logger.warning("Gemini rate limit reached (HTTP 429).")
-        raise GeminiServiceError("rate_limited")
+                if not isinstance(response_data, dict):
+                    raise GeminiServiceError("invalid_http_json")
 
-    if response.status_code >= 400:
-        logger.warning("Gemini returned error status HTTP %s.", response.status_code)
-        raise GeminiServiceError("provider_error")
+                raw_text = _extract_candidate_text(response_data)
+                return _parse_and_validate_result(raw_text)
 
-    try:
-        response_data = response.json()
-    except ValueError as exc:
-        logger.warning("Gemini returned non-JSON HTTP body.")
-        raise GeminiServiceError("invalid_http_json") from exc
+        if not should_retry or attempt + 1 >= max_attempts:
+            break
 
-    if not isinstance(response_data, dict):
-        raise GeminiServiceError("invalid_http_json")
+        delay = _compute_backoff_delay(attempt, cfg, retry_after_header)
+        remaining_after = deadline - time.monotonic()
+        if delay >= remaining_after:
+            logger.warning(
+                "Skipping Gemini retry (delay=%.2fs exceeds remaining budget=%.2fs).",
+                delay,
+                max(0.0, remaining_after),
+            )
+            break
 
-    raw_text = _extract_candidate_text(response_data)
-    return _parse_and_validate_result(raw_text)
+        logger.warning(
+            "Retrying Gemini request in %.2fs (next attempt %d/%d).",
+            delay,
+            attempt + 2,
+            max_attempts,
+        )
+        await asyncio.sleep(delay)
+
+    raise last_error or GeminiServiceError("provider_error")
