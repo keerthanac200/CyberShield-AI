@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 from app.main import app
 from app.models.schemas import AnalysisProvider, RiskLevel, ScamAnalysisResult
@@ -75,9 +75,126 @@ class TestOCRServiceUnit(unittest.TestCase):
         self.assertEqual(params["EngineConfig.onnxruntime.intra_op_num_threads"], 1)
         self.assertEqual(params["EngineConfig.onnxruntime.inter_op_num_threads"], 1)
         self.assertEqual(params["Global.max_side_len"], 1280)
+        self.assertEqual(params["Det.limit_type"], "max")
+        self.assertEqual(params["Det.limit_side_len"], 1280)
+        self.assertEqual(params["Det.max_candidates"], 200)
+        self.assertEqual(params["Rec.rec_batch_num"], 1)
         self.assertFalse(params["Global.use_cls"])
         self.assertTrue(params["Global.use_det"])
         self.assertTrue(params["Global.use_rec"])
+
+    def test_ocr_memory_param_bounds_fallback_to_safe_defaults(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "OCR_REC_BATCH_NUM": "99",
+                "OCR_DET_MAX_CANDIDATES": "5",
+            },
+        ):
+            self.assertEqual(ocr_service.get_ocr_rec_batch_num(), 1)
+            self.assertEqual(ocr_service.get_ocr_det_max_candidates(), 200)
+
+        with patch.dict(
+            "os.environ",
+            {
+                "OCR_REC_BATCH_NUM": "2",
+                "OCR_DET_MAX_CANDIDATES": "300",
+            },
+        ):
+            self.assertEqual(ocr_service.get_ocr_rec_batch_num(), 2)
+            self.assertEqual(ocr_service.get_ocr_det_max_candidates(), 300)
+
+    def test_grayscale_large_image_thumbnails_before_rgb_convert(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("L", (2000, 1000), color=255).save(buffer, format="PNG")
+        gray_bytes = buffer.getvalue()
+
+        call_order: list[str] = []
+        orig_thumbnail = Image.Image.thumbnail
+        orig_convert = Image.Image.convert
+
+        def tracked_thumbnail(self_img: Image.Image, *args, **kwargs):
+            call_order.append(f"thumbnail:{self_img.mode}:{self_img.size[0]}x{self_img.size[1]}")
+            return orig_thumbnail(self_img, *args, **kwargs)
+
+        def tracked_convert(self_img: Image.Image, mode=None, *args, **kwargs):
+            call_order.append(f"convert:{self_img.mode}->{mode}:{self_img.size[0]}x{self_img.size[1]}")
+            return orig_convert(self_img, mode, *args, **kwargs)
+
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "640"}), patch.object(
+            Image.Image, "thumbnail", tracked_thumbnail
+        ), patch.object(
+            Image.Image, "convert", tracked_convert
+        ):
+            pil_img, orig_size, proc_size = ocr_service._prepare_pil_image(gray_bytes)
+            pil_img.close()
+
+        self.assertEqual(orig_size, (2000, 1000))
+        self.assertEqual(proc_size, (640, 320))
+        self.assertEqual(
+            call_order,
+            ["thumbnail:L:2000x1000", "convert:L->RGB:640x320"],
+        )
+
+    def test_rgba_large_image_converts_without_premultiplied_rgba_copy(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("RGBA", (2000, 1000), color=(255, 255, 255, 255)).save(buffer, format="PNG")
+        rgba_bytes = buffer.getvalue()
+
+        conversions: list[str] = []
+        orig_convert = Image.Image.convert
+
+        def tracked_convert(self_img: Image.Image, mode=None, *args, **kwargs):
+            conversions.append(f"{self_img.mode}->{mode}")
+            return orig_convert(self_img, mode, *args, **kwargs)
+
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "640"}), patch.object(
+            Image.Image, "convert", tracked_convert
+        ):
+            pil_img, orig_size, proc_size = ocr_service._prepare_pil_image(rgba_bytes)
+            pil_img.close()
+
+        self.assertEqual(orig_size, (2000, 1000))
+        self.assertEqual(proc_size, (640, 320))
+        self.assertEqual(conversions, ["RGBA->RGB"])
+
+    def test_large_jpeg_uses_draft_before_load_and_preserves_orig_size(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("RGB", (2400, 1200), color=(240, 240, 240)).save(buffer, format="JPEG")
+        jpg_bytes = buffer.getvalue()
+
+        draft_calls: list[tuple[str, tuple[int, int]]] = []
+        orig_draft = JpegImagePlugin.JpegImageFile.draft
+
+        def tracked_draft(self_img: Image.Image, mode, size):
+            draft_calls.append((mode, size))
+            return orig_draft(self_img, mode, size)
+
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "640"}), patch.object(
+            JpegImagePlugin.JpegImageFile, "draft", tracked_draft
+        ):
+            pil_img, orig_size, proc_size = ocr_service._prepare_pil_image(jpg_bytes)
+            pil_img.close()
+
+        # Pillow's thumbnail() may call draft() internally after load; verify our explicit call ran first.
+        self.assertGreaterEqual(len(draft_calls), 1)
+        self.assertEqual(draft_calls[0], ("RGB", (640, 640)))
+        self.assertEqual(orig_size, (2400, 1200))
+        self.assertLessEqual(max(proc_size), 640)
+
+    def test_palette_image_converts_safely_and_resizes(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("P", (1500, 800)).save(buffer, format="PNG")
+        p_bytes = buffer.getvalue()
+
+        with patch.dict("os.environ", {"OCR_MAX_SIDE_PX": "640"}):
+            pil_img, orig_size, proc_size = ocr_service._prepare_pil_image(p_bytes)
+            mode = pil_img.mode
+            pil_img.close()
+
+        self.assertEqual(mode, "RGB")
+        self.assertEqual(orig_size, (1500, 800))
+        self.assertEqual(proc_size, (640, 341))
 
     def test_corrupted_image_raises_invalid_image_error(self) -> None:
         corrupted = b"\x89PNG\r\n\x1a\nnot-a-valid-png-body"

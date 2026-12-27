@@ -32,12 +32,20 @@ DEFAULT_OCR_MAX_SIDE_PX = 1280
 DEFAULT_OCR_MAX_CONCURRENCY = 1
 DEFAULT_OCR_INTRA_OP_THREADS = 1
 DEFAULT_OCR_INTER_OP_THREADS = 1
+DEFAULT_OCR_REC_BATCH_NUM = 1
+DEFAULT_OCR_DET_MAX_CANDIDATES = 200
 MAX_IMAGE_DIMENSION = 10_000
 _MIN_SIDE_PX = 320
 _MAX_SIDE_PX_LIMIT = 4096
 _MAX_CONCURRENCY_LIMIT = 8
 _MAX_THREADS_LIMIT = 8
+_MAX_REC_BATCH_LIMIT = 6
+_MIN_DET_CANDIDATES = 50
+_MAX_DET_CANDIDATES_LIMIT = 1000
 _ALLOWED_PIL_FORMATS = frozenset({"JPEG", "PNG"})
+# Only thumbnail before RGB conversion for modes that Pillow resizes without an
+# extra full-resolution premultiplication copy (RGBA internally converts RGBA->RGBa).
+_DIRECT_THUMBNAIL_MODES = frozenset({"RGB", "L"})
 _SAFE_LANG_RE = re.compile(r"^[a-zA-Z_]{2,15}$")
 
 _reader: Any | None = None
@@ -134,6 +142,30 @@ def get_ocr_inter_op_threads() -> int:
     return value
 
 
+def get_ocr_rec_batch_num() -> int:
+    """Read OCR_REC_BATCH_NUM for RapidOCR text recognition (default: 1, bounded 1..6)."""
+    raw = os.getenv("OCR_REC_BATCH_NUM", str(DEFAULT_OCR_REC_BATCH_NUM)).strip()
+    try:
+        value = int(raw)
+        if value < 1 or value > _MAX_REC_BATCH_LIMIT:
+            raise ValueError("Out of safe rec batch range")
+    except ValueError:
+        return DEFAULT_OCR_REC_BATCH_NUM
+    return value
+
+
+def get_ocr_det_max_candidates() -> int:
+    """Read OCR_DET_MAX_CANDIDATES for RapidOCR detection (default: 200, bounded 50..1000)."""
+    raw = os.getenv("OCR_DET_MAX_CANDIDATES", str(DEFAULT_OCR_DET_MAX_CANDIDATES)).strip()
+    try:
+        value = int(raw)
+        if value < _MIN_DET_CANDIDATES or value > _MAX_DET_CANDIDATES_LIMIT:
+            raise ValueError("Out of safe det candidate range")
+    except ValueError:
+        return DEFAULT_OCR_DET_MAX_CANDIDATES
+    return value
+
+
 def get_max_image_pixels() -> int:
     """Read OCR_MAX_IMAGE_PIXELS from environment variables with safe bounds."""
     raw = os.getenv("OCR_MAX_IMAGE_PIXELS", str(DEFAULT_MAX_IMAGE_PIXELS)).strip()
@@ -165,12 +197,20 @@ def _get_concurrency_semaphore() -> asyncio.Semaphore:
 
 def _build_rapidocr_params() -> dict[str, Any]:
     """Build memory-conscious CPU-only configuration for RapidOCR (ONNX Runtime)."""
+    max_side_px = get_ocr_max_side_px()
     return {
         "Global.log_level": "warning",
         "Global.use_det": True,
         "Global.use_cls": get_ocr_use_cls(),
         "Global.use_rec": True,
-        "Global.max_side_len": get_ocr_max_side_px(),
+        "Global.max_side_len": max_side_px,
+        # Prevent DetPreProcess from upscaling tall/narrow screenshots above max_side_px
+        # (RapidOCR defaults to limit_type="min", limit_side_len=736).
+        "Det.limit_type": "max",
+        "Det.limit_side_len": max_side_px,
+        "Det.max_candidates": get_ocr_det_max_candidates(),
+        # Avoid allocating large padded [6, 3, 48, W] recognition batches on 512 MB CPU hosts.
+        "Rec.rec_batch_num": get_ocr_rec_batch_num(),
         "EngineConfig.onnxruntime.use_cuda": False,
         "EngineConfig.onnxruntime.intra_op_num_threads": get_ocr_intra_op_threads(),
         "EngineConfig.onnxruntime.inter_op_num_threads": get_ocr_inter_op_threads(),
@@ -185,6 +225,13 @@ def _create_reader(languages: list[str], gpu: bool) -> Any:
     RapidOCR's bundled PP-OCRv6 models run CPU-only via ONNX Runtime.
     """
     from rapidocr import RapidOCR
+
+    try:
+        import cv2
+
+        cv2.setNumThreads(get_ocr_intra_op_threads())
+    except Exception:
+        logger.debug("Unable to configure OpenCV thread limit.", exc_info=True)
 
     if gpu:
         logger.warning("OCR_GPU=true ignored; RapidOCR runs CPU-only via ONNX Runtime.")
@@ -267,20 +314,34 @@ def _prepare_pil_image(image_bytes: bytes) -> tuple[Image.Image, tuple[int, int]
                         too_large=True,
                     )
 
+                # For large JPEGs, ask libjpeg to DCT-subsample during decode before full allocation.
+                if img.format == "JPEG" and max(orig_width, orig_height) > max_side_px:
+                    img.draft("RGB", (max_side_px, max_side_px))
+
                 img.load()
 
-                # Avoid allocating a duplicate buffer when already in RGB mode.
-                if img.mode != "RGB":
+                # Downscale before RGB conversion only for modes that avoid Pillow's hidden
+                # full-resolution premultiplication copy (e.g. RGBA -> RGBa during LANCZOS).
+                if img.mode in _DIRECT_THUMBNAIL_MODES:
+                    if max(img.size) > max_side_px:
+                        img.thumbnail(
+                            (max_side_px, max_side_px),
+                            Image.Resampling.LANCZOS,
+                        )
+                    if img.mode != "RGB":
+                        rgb_img = img.convert("RGB")
+                        img.close()
+                    else:
+                        rgb_img = img
+                else:
                     rgb_img = img.convert("RGB")
                     img.close()
-                else:
-                    rgb_img = img
+                    if max(rgb_img.size) > max_side_px:
+                        rgb_img.thumbnail(
+                            (max_side_px, max_side_px),
+                            Image.Resampling.LANCZOS,
+                        )
 
-                if max(orig_width, orig_height) > max_side_px:
-                    rgb_img.thumbnail(
-                        (max_side_px, max_side_px),
-                        Image.Resampling.LANCZOS,
-                    )
                 return rgb_img, (orig_width, orig_height), rgb_img.size
             except Exception:
                 img.close()

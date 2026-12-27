@@ -53,6 +53,9 @@ async def analyze_screenshot(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to extract text from the screenshot. Please try a clearer image or use the Message Analyzer.",
         ) from exc
+    finally:
+        # Release raw upload bytes before running Gemini analysis or building response.
+        image_bytes = b""
 
     if len(extracted_text.strip()) < _MIN_READABLE_TEXT_LENGTH:
         return ScreenshotAnalysisResponse(

@@ -1,13 +1,16 @@
 """Endpoint tests for all four CyberShield AI API v1 MVP endpoints."""
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models.schemas import AnalysisProvider, RiskLevel, ScamAnalysisResult
 from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
+from app.utils.validators import validate_screenshot_upload
 
 VALID_PNG_BYTES = (
     b"\x89PNG\r\n\x1a\n"
@@ -153,6 +156,32 @@ class TestScreenshotEndpoint(unittest.TestCase):
             files={"file": ("huge.png", oversized, "image/png")},
         )
         self.assertEqual(response.status_code, 413)
+
+    def test_spoofed_upload_fails_fast_on_first_chunk(self) -> None:
+        reads = 0
+
+        class FakeUpload:
+            filename = "fake.png"
+            content_type = "image/png"
+            closed = False
+
+            async def read(self, _size: int = -1) -> bytes:
+                nonlocal reads
+                reads += 1
+                if reads > 20:
+                    return b""
+                return b"X" * 65536
+
+            async def close(self) -> None:
+                self.closed = True
+
+        fake = FakeUpload()
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(validate_screenshot_upload(fake))
+
+        self.assertEqual(ctx.exception.status_code, 415)
+        self.assertEqual(reads, 1)
+        self.assertTrue(fake.closed)
 
 
 class TestEmergencyEndpoint(unittest.TestCase):

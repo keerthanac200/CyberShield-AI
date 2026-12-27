@@ -370,22 +370,15 @@ async def _post_once(
     headers: dict[str, str],
     request_body: dict,
     timeout: httpx.Timeout,
-    client: httpx.AsyncClient | None,
+    client: httpx.AsyncClient,
 ) -> httpx.Response:
     """Execute one HTTPX POST request without leaking headers or secrets."""
-    if client is not None:
-        return await client.post(
-            endpoint,
-            headers=headers,
-            json=request_body,
-            timeout=timeout,
-        )
-    async with httpx.AsyncClient(timeout=timeout) as temp_client:
-        return await temp_client.post(
-            endpoint,
-            headers=headers,
-            json=request_body,
-        )
+    return await client.post(
+        endpoint,
+        headers=headers,
+        json=request_body,
+        timeout=timeout,
+    )
 
 
 async def analyze_with_gemini(
@@ -409,97 +402,104 @@ async def analyze_with_gemini(
     deadline = time.monotonic() + cfg.max_total_timeout_seconds
     last_error: GeminiServiceError | None = None
 
-    for attempt in range(max_attempts):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            logger.warning("Gemini retry budget exhausted before attempt %d/%d.", attempt + 1, max_attempts)
-            raise last_error or GeminiServiceError("timeout")
+    owns_client = client is None
+    active_client = client if client is not None else httpx.AsyncClient()
 
-        attempt_timeout = httpx.Timeout(
-            connect=min(cfg.connect_timeout_seconds, remaining),
-            read=min(cfg.timeout_seconds, remaining),
-            write=min(cfg.connect_timeout_seconds, remaining),
-            pool=min(cfg.connect_timeout_seconds, remaining),
-        )
+    try:
+        for attempt in range(max_attempts):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning("Gemini retry budget exhausted before attempt %d/%d.", attempt + 1, max_attempts)
+                raise last_error or GeminiServiceError("timeout")
 
-        retry_after_header: str | None = None
-        should_retry = False
+            attempt_timeout = httpx.Timeout(
+                connect=min(cfg.connect_timeout_seconds, remaining),
+                read=min(cfg.timeout_seconds, remaining),
+                write=min(cfg.connect_timeout_seconds, remaining),
+                pool=min(cfg.connect_timeout_seconds, remaining),
+            )
 
-        try:
-            response = await _post_once(
-                endpoint,
-                headers,
-                request_body,
-                attempt_timeout,
-                client,
-            )
-        except httpx.TimeoutException as exc:
-            error_kind = "connect_timeout" if isinstance(exc, httpx.ConnectTimeout) else "timeout"
-            logger.warning(
-                "Gemini request timed out (%s) on attempt %d/%d.",
-                error_kind,
-                attempt + 1,
-                max_attempts,
-            )
-            last_error = GeminiServiceError(error_kind)
-            should_retry = True
-        except httpx.RequestError:
-            logger.warning(
-                "Gemini network error on attempt %d/%d.",
-                attempt + 1,
-                max_attempts,
-            )
-            last_error = GeminiServiceError("network_error")
-            should_retry = True
-        else:
-            status_code = response.status_code
-            if status_code >= 400:
-                reason = _classify_http_error(status_code)
+            retry_after_header: str | None = None
+            should_retry = False
+
+            try:
+                response = await _post_once(
+                    endpoint,
+                    headers,
+                    request_body,
+                    attempt_timeout,
+                    active_client,
+                )
+            except httpx.TimeoutException as exc:
+                error_kind = "connect_timeout" if isinstance(exc, httpx.ConnectTimeout) else "timeout"
                 logger.warning(
-                    "Gemini returned HTTP %s (%s) on attempt %d/%d.",
-                    status_code,
-                    reason,
+                    "Gemini request timed out (%s) on attempt %d/%d.",
+                    error_kind,
                     attempt + 1,
                     max_attempts,
                 )
-                last_error = GeminiServiceError(reason, status_code=status_code)
-                if status_code in _RETRYABLE_STATUS_CODES:
-                    retry_after_header = response.headers.get("Retry-After")
-                    should_retry = True
-                else:
-                    raise last_error
+                last_error = GeminiServiceError(error_kind)
+                should_retry = True
+            except httpx.RequestError:
+                logger.warning(
+                    "Gemini network error on attempt %d/%d.",
+                    attempt + 1,
+                    max_attempts,
+                )
+                last_error = GeminiServiceError("network_error")
+                should_retry = True
             else:
-                try:
-                    response_data = response.json()
-                except ValueError as exc:
-                    logger.warning("Gemini returned non-JSON HTTP body.")
-                    raise GeminiServiceError("invalid_http_json") from exc
+                status_code = response.status_code
+                if status_code >= 400:
+                    reason = _classify_http_error(status_code)
+                    logger.warning(
+                        "Gemini returned HTTP %s (%s) on attempt %d/%d.",
+                        status_code,
+                        reason,
+                        attempt + 1,
+                        max_attempts,
+                    )
+                    last_error = GeminiServiceError(reason, status_code=status_code)
+                    if status_code in _RETRYABLE_STATUS_CODES:
+                        retry_after_header = response.headers.get("Retry-After")
+                        should_retry = True
+                    else:
+                        raise last_error
+                else:
+                    try:
+                        response_data = response.json()
+                    except ValueError as exc:
+                        logger.warning("Gemini returned non-JSON HTTP body.")
+                        raise GeminiServiceError("invalid_http_json") from exc
 
-                if not isinstance(response_data, dict):
-                    raise GeminiServiceError("invalid_http_json")
+                    if not isinstance(response_data, dict):
+                        raise GeminiServiceError("invalid_http_json")
 
-                raw_text = _extract_candidate_text(response_data)
-                return _parse_and_validate_result(raw_text)
+                    raw_text = _extract_candidate_text(response_data)
+                    return _parse_and_validate_result(raw_text)
 
-        if not should_retry or attempt + 1 >= max_attempts:
-            break
+            if not should_retry or attempt + 1 >= max_attempts:
+                break
 
-        delay = _compute_backoff_delay(attempt, cfg, retry_after_header)
-        remaining_after = deadline - time.monotonic()
-        if delay >= remaining_after:
+            delay = _compute_backoff_delay(attempt, cfg, retry_after_header)
+            remaining_after = deadline - time.monotonic()
+            if delay >= remaining_after:
+                logger.warning(
+                    "Skipping Gemini retry (delay=%.2fs exceeds remaining budget=%.2fs).",
+                    delay,
+                    max(0.0, remaining_after),
+                )
+                break
+
             logger.warning(
-                "Skipping Gemini retry (delay=%.2fs exceeds remaining budget=%.2fs).",
+                "Retrying Gemini request in %.2fs (next attempt %d/%d).",
                 delay,
-                max(0.0, remaining_after),
+                attempt + 2,
+                max_attempts,
             )
-            break
+            await asyncio.sleep(delay)
 
-        logger.warning(
-            "Retrying Gemini request in %.2fs (next attempt %d/%d).",
-            delay,
-            attempt + 2,
-            max_attempts,
-        )
-        await asyncio.sleep(delay)
-
-    raise last_error or GeminiServiceError("provider_error")
+        raise last_error or GeminiServiceError("provider_error")
+    finally:
+        if owns_client:
+            await active_client.aclose()

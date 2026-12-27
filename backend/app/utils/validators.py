@@ -41,6 +41,7 @@ async def validate_screenshot_upload(upload: UploadFile) -> tuple[str, str, byte
 
     max_bytes = get_max_upload_size_bytes()
     buffer = bytearray()
+    signature_checked = False
 
     try:
         while True:
@@ -54,6 +55,15 @@ async def validate_screenshot_upload(upload: UploadFile) -> tuple[str, str, byte
                     detail=f"Uploaded image exceeds the maximum allowed size of {max_mb} MB.",
                 )
             buffer.extend(chunk)
+            # Fail fast on spoofed files once the header bytes arrive instead of
+            # buffering up to MAX_UPLOAD_SIZE_MB in RAM before rejecting.
+            if not signature_checked and len(buffer) >= len(_PNG_MAGIC):
+                if not _matches_image_signature(bytes(buffer[: len(_PNG_MAGIC)]), extension):
+                    raise HTTPException(
+                        status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                        detail="File content does not match a valid JPG, JPEG, or PNG image.",
+                    )
+                signature_checked = True
     finally:
         await upload.close()
 
@@ -63,11 +73,13 @@ async def validate_screenshot_upload(upload: UploadFile) -> tuple[str, str, byte
             detail="Uploaded file is empty. Please upload a valid JPG, JPEG, or PNG screenshot.",
         )
 
-    image_bytes = bytes(buffer)
-    if not _matches_image_signature(image_bytes, extension):
+    if not signature_checked and not _matches_image_signature(bytes(buffer[: len(_PNG_MAGIC)]), extension):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="File content does not match a valid JPG, JPEG, or PNG image.",
         )
+
+    image_bytes = bytes(buffer)
+    del buffer
 
     return safe_name, content_type, image_bytes
