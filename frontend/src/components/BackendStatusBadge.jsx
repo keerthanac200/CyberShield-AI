@@ -1,36 +1,32 @@
-import { Loader2, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { useBackendHealth } from '../hooks/useBackendHealth.js';
 
 const STATUS_STYLES = {
   checking: {
-    pill: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200',
-    dot: 'bg-cyan-400 animate-pulse',
+    pill: 'border-[#EAD9AE] bg-[#FCF8EC] text-[#8C6214]',
+    dot: 'bg-[#C28B20] animate-pulse',
     label: 'API Checking',
-    icon: Loader2,
   },
   online: {
-    pill: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300',
-    dot: 'bg-emerald-400',
+    pill: 'border-[#C5E0D0] bg-[#F1F8F4] text-[#1D6B48]',
+    dot: 'bg-[#2A855C]',
     label: 'API Online',
-    icon: Wifi,
   },
   offline: {
-    pill: 'border-rose-500/35 bg-rose-500/12 text-rose-300',
-    dot: 'bg-rose-400',
+    pill: 'border-[#EFCACA] bg-[#FDF2F2] text-[#A62626]',
+    dot: 'bg-[#C53030]',
     label: 'API Offline',
-    icon: WifiOff,
   },
 };
 
 export default function BackendStatusBadge({ className = '', showRetry = false }) {
   const { status, error, refresh } = useBackendHealth();
   const cfg = STATUS_STYLES[status] || STATUS_STYLES.offline;
-  const Icon = cfg.icon;
 
   return (
     <div className={`inline-flex items-center gap-1.5 ${className}`}>
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${cfg.pill}`}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium whitespace-nowrap ${cfg.pill}`}
         title={
           status === 'online'
             ? 'CyberShield AI backend health check passed'
@@ -40,10 +36,11 @@ export default function BackendStatusBadge({ className = '', showRetry = false }
         }
         aria-live="polite"
       >
-        <Icon
-          className={`h-3 w-3 shrink-0 ${status === 'checking' ? 'animate-spin' : ''}`}
-          aria-hidden="true"
-        />
+        {status === 'checking' ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${cfg.dot}`} aria-hidden="true" />
+        )}
         <span>{cfg.label}</span>
       </span>
 
@@ -51,11 +48,11 @@ export default function BackendStatusBadge({ className = '', showRetry = false }
         <button
           type="button"
           onClick={refresh}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-navy-600 bg-navy-850 text-slate-300 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E6E5DF] bg-white text-[#4B5565] transition-colors hover:bg-[#F3F1EB] hover:text-[#202938] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40"
           aria-label="Retry backend health check"
           title="Retry connection"
         >
-          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       )}
     </div>

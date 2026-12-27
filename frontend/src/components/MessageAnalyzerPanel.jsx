@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock, MessageSquareWarning, RotateCcw, Send } from 'lucide-react';
+import { CheckCircle2, Lock, RotateCcw, Send } from 'lucide-react';
 import { analyzeMessage } from '../services/cybershieldApi.js';
 import { VALIDATION_LIMITS } from '../services/apiConstants.js';
 import StatePanel from './StatePanel.jsx';
+import BrandedLoader from './BrandedLoader.jsx';
 import AnalysisResultCard from './AnalysisResultCard.jsx';
+
+const CHECK_POINTS = [
+  'Urgent threats, account-suspension scares, or pressure tactics',
+  'Suspicious URLs, lookalike domains, and shortened links',
+  'Requests for OTPs, PINs, KYC updates, or unexpected payments',
+  'Plain-language risk score and practical recommended actions',
+];
 
 export default function MessageAnalyzerPanel({ initialMessage = '' }) {
   const [message, setMessage] = useState(initialMessage);
@@ -77,59 +85,57 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
   }
 
   return (
-    <div className="space-y-5">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      {/* Input column */}
+      <form onSubmit={handleSubmit} className="cs-card flex flex-col gap-4 p-5 lg:col-span-5">
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2">
             <label
               htmlFor="scam-message-input"
-              className="flex items-center gap-2 text-sm font-semibold text-white"
+              className="text-[13.5px] font-semibold text-[#202938]"
             >
-              <MessageSquareWarning
-                className="h-4 w-4 text-cyan-400"
-                aria-hidden="true"
-              />
-              <span>Suspicious Message Text</span>
+              Suspicious Message
             </label>
             <span
-              className={`font-mono text-xs tabular-nums ${
-                overLimit ? 'font-semibold text-rose-300' : 'text-slate-400'
+              className={`font-mono text-[11px] tabular-nums ${
+                overLimit ? 'font-semibold text-[#A62626]' : 'text-[#697586]'
               }`}
             >
-              {charCount.toLocaleString()} /{' '}
-              {VALIDATION_LIMITS.messageMaxLength.toLocaleString()}
+              {charCount.toLocaleString()} / {VALIDATION_LIMITS.messageMaxLength.toLocaleString()}
             </span>
           </div>
-
-          <textarea
-            id="scam-message-input"
-            rows={5}
-            value={message}
-            onChange={(event) => {
-              setMessage(event.target.value);
-              if (error) setError(null);
-            }}
-            placeholder="Paste an SMS, WhatsApp message, email body, job offer, or suspicious URL here..."
-            className="w-full resize-y rounded-xl border border-navy-700 bg-navy-950/85 px-4 py-3 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
-            disabled={isLoading}
-          />
+          <p className="text-xs text-[#697586]">
+            Paste an SMS, WhatsApp text, email body, job offer, or suspicious link to evaluate it.
+          </p>
         </div>
 
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200/90">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+        <textarea
+          id="scam-message-input"
+          rows={8}
+          value={message}
+          onChange={(event) => {
+            setMessage(event.target.value);
+            if (error) setError(null);
+          }}
+          placeholder="Example: Urgent! Your bank account will be blocked today. Click here to verify KYC immediately..."
+          className="cs-input w-full flex-1 resize-y px-3.5 py-2.5 text-[13.5px] leading-relaxed"
+          disabled={isLoading}
+        />
+
+        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3 py-2 text-[11.5px] leading-relaxed text-[#6B4A0E]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
           <span>
-            Privacy notice: Never paste passwords, OTPs, PINs, CVVs, or full card
-            numbers into this analyzer.
+            Privacy notice: Never paste passwords, OTPs, PINs, CVVs, or full card numbers.
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button
             type="submit"
             disabled={isLoading || trimmedLength === 0 || overLimit}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            className="cs-btn-primary h-9 px-4 text-[13px]"
           >
-            <Send className="h-4 w-4" aria-hidden="true" />
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isLoading ? 'Analyzing...' : 'Analyze Message'}</span>
           </button>
 
@@ -137,7 +143,7 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
             type="button"
             onClick={handleReset}
             disabled={isLoading && !message}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-850 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            className="cs-btn-secondary h-9 px-3 text-[13px]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Clear</span>
@@ -145,26 +151,57 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
         </div>
       </form>
 
-      {isLoading && (
-        <StatePanel
-          variant="loading"
-          title="Analyzing message for scam indicators..."
-          description="Calling the CyberShield AI backend. If the server is waking up from idle, this may take a few extra seconds."
-          skeletonCount={3}
-        />
-      )}
+      {/* Output column */}
+      <div className="lg:col-span-7">
+        {isLoading && (
+          <BrandedLoader
+            variant="panel"
+            label="Analyzing message..."
+            description="Evaluating text for scam indicators with the CyberShield AI backend. If the server is waking from idle, this may take a few extra seconds."
+            className="min-h-[300px]"
+          />
+        )}
 
-      {!isLoading && error && (
-        <StatePanel
-          variant="error"
-          title="Message analysis failed"
-          description={error}
-          actionLabel={trimmedLength > 0 && !overLimit ? 'Retry analysis' : undefined}
-          onAction={trimmedLength > 0 && !overLimit ? () => handleSubmit() : undefined}
-        />
-      )}
+        {!isLoading && error && (
+          <StatePanel
+            variant="error"
+            title="Message analysis failed"
+            description={error}
+            actionLabel={trimmedLength > 0 && !overLimit ? 'Retry analysis' : undefined}
+            onAction={trimmedLength > 0 && !overLimit ? () => handleSubmit() : undefined}
+          />
+        )}
 
-      {!isLoading && !error && result && <AnalysisResultCard result={result} />}
+        {!isLoading && !error && result && <AnalysisResultCard result={result} />}
+
+        {!isLoading && !error && !result && (
+          <div className="cs-card flex h-full flex-col justify-center p-6 sm:p-7">
+            <p className="text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+              Ready to Analyze
+            </p>
+            <h3 className="mt-1 text-base font-semibold text-[#202938]">
+              Plain-language scam assessment
+            </h3>
+            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-[#697586]">
+              Results appear here once you submit a message. Our analyzer highlights red flags
+              clearly so both technical and non-technical users can decide safely.
+            </p>
+
+            <ul className="mt-5 space-y-2.5 border-t border-[#EEEDE8] pt-4">
+              {CHECK_POINTS.map((point) => (
+                <li key={point} className="flex items-start gap-2.5 text-[13px] text-[#4B5565]">
+                  <CheckCircle2
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#315E91]"
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

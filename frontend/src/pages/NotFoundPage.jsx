@@ -3,25 +3,22 @@ import { ArrowLeft, Compass } from 'lucide-react';
 
 export default function NotFoundPage() {
   return (
-    <section className="mx-auto flex max-w-lg flex-col items-start space-y-5 rounded-2xl border border-navy-700/80 bg-navy-900/85 p-8 shadow-lg shadow-black/20">
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-500/25">
-        <Compass className="h-5 w-5" aria-hidden="true" />
+    <section className="cs-card mx-auto flex max-w-md flex-col items-start space-y-4 p-7">
+      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#C9D8E8] bg-[#EEF3F9] text-[#315E91]">
+        <Compass className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
       </div>
-      <div className="space-y-2">
-        <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
-          404 Error
+      <div className="space-y-1.5">
+        <p className="font-mono text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+          404 &middot; Not Found
         </p>
-        <h2 className="text-2xl font-bold tracking-tight text-white">
+        <h2 className="text-xl font-semibold tracking-[-0.015em] text-[#202938]">
           Page not found
         </h2>
-        <p className="text-sm text-slate-400">
-          The requested route does not exist in this dashboard preview.
+        <p className="text-[13px] leading-relaxed text-[#697586]">
+          The requested route does not exist in CyberShield AI. Return to the Dashboard to continue.
         </p>
       </div>
-      <Link
-        to="/"
-        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-      >
+      <Link to="/" className="cs-btn-primary h-9 px-4 text-[13px]">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>Back to Dashboard</span>
       </Link>

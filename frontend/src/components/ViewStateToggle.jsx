@@ -1,5 +1,5 @@
 const OPTIONS = [
-  { id: 'ready', label: 'Sample Data' },
+  { id: 'ready', label: 'Sample' },
   { id: 'loading', label: 'Loading' },
   { id: 'empty', label: 'Empty' },
   { id: 'error', label: 'Error' },
@@ -7,14 +7,14 @@ const OPTIONS = [
 
 export default function ViewStateToggle({ value, onChange }) {
   return (
-    <div className="flex flex-col items-start gap-1.5 sm:items-end">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-        Preview UI state
+    <div className="flex items-center gap-2">
+      <span className="hidden text-[11px] font-medium text-[#697586] sm:inline">
+        UI state:
       </span>
       <div
         role="group"
         aria-label="Preview UI state"
-        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-navy-700/80 bg-navy-950/90 p-1"
+        className="inline-flex items-center rounded-md border border-[#E6E5DF] bg-[#F3F1EB] p-0.5"
       >
         {OPTIONS.map((option) => {
           const active = value === option.id;
@@ -24,10 +24,10 @@ export default function ViewStateToggle({ value, onChange }) {
               type="button"
               onClick={() => onChange(option.id)}
               aria-pressed={active}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+              className={`rounded-[5px] px-2.5 py-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
                 active
-                  ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm shadow-cyan-500/20'
-                  : 'text-slate-400 hover:text-slate-100'
+                  ? 'bg-white text-[#202938] shadow-[0_1px_2px_rgba(32,41,56,0.08)]'
+                  : 'text-[#697586] hover:text-[#202938]'
               }`}
             >
               {option.label}

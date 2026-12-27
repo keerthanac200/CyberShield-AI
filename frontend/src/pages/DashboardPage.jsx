@@ -1,6 +1,13 @@
 import { Link, useOutletContext } from 'react-router-dom';
-import { ArrowRight, Info, LifeBuoy, RefreshCw, ScanSearch, ShieldCheck } from 'lucide-react';
-import StatCard from '../components/StatCard.jsx';
+import {
+  ArrowRight,
+  ImageUp,
+  Info,
+  LifeBuoy,
+  MessageSquareWarning,
+  RefreshCw,
+  ScanSearch,
+} from 'lucide-react';
 import ThreatActivityChart from '../components/ThreatActivityChart.jsx';
 import ThreatBreakdownCard from '../components/ThreatBreakdownCard.jsx';
 import AlertsTable from '../components/AlertsTable.jsx';
@@ -15,6 +22,39 @@ import {
   THREAT_CATEGORIES,
 } from '../data/dashboardData.js';
 
+const TREND_COLORS = {
+  positive: 'text-[#1D6B48]',
+  warning: 'text-[#8C6214]',
+  neutral: 'text-[#697586]',
+};
+
+const QUICK_TOOLS = [
+  {
+    to: '/security-analysis',
+    title: 'Message Analyzer',
+    description: 'Check suspicious SMS, email, or WhatsApp text for scam indicators.',
+    icon: MessageSquareWarning,
+    badge: 'Live API',
+    badgeTone: 'green',
+  },
+  {
+    to: '/security-analysis',
+    title: 'Screenshot Scanner',
+    description: 'Upload a JPG or PNG screenshot for RapidOCR text extraction and review.',
+    icon: ImageUp,
+    badge: 'Live API',
+    badgeTone: 'green',
+  },
+  {
+    to: '/emergency',
+    title: 'Emergency Help (1930)',
+    description: 'Official cybercrime helpline, reporting portal, and incident action plan.',
+    icon: LifeBuoy,
+    badge: 'Verified',
+    badgeTone: 'blue',
+  },
+];
+
 export default function DashboardPage() {
   const outletContext = useOutletContext() || {};
   const searchQuery = outletContext.searchQuery || '';
@@ -22,126 +62,176 @@ export default function DashboardPage() {
   const { settings } = useLocalSettings();
 
   return (
-    <div className="space-y-6">
-      {/* Welcome hero section */}
+    <div className="space-y-7">
+      {/* Top heading row */}
       <section
         aria-labelledby="welcome-heading"
-        className="relative overflow-hidden rounded-2xl border border-navy-700/80 bg-gradient-to-r from-[#0b1933] via-[#0d1f3f] to-[#0a1b36] p-6 shadow-xl shadow-black/25 sm:p-7"
+        className="flex flex-col gap-4 border-b border-[#E6E5DF] pb-5 lg:flex-row lg:items-end lg:justify-between"
       >
-        <div
-          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-cyan-500/12 blur-3xl"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute bottom-0 left-1/3 h-40 w-72 rounded-full bg-blue-600/10 blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-2xl space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <DemoBadge label="Stage 4 Integrated" tone="cyan" />
-              <DemoBadge label="Metrics Are Demo Data" tone="amber" />
-              <BackendStatusBadge showRetry />
-            </div>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <h2
               id="welcome-heading"
-              className="text-2xl font-bold tracking-tight text-white sm:text-3xl"
+              className="text-[24px] font-semibold tracking-[-0.02em] text-[#202938]"
             >
-              Welcome back, <span className="text-cyan-400">{settings.displayName}</span>
+              Welcome back, {settings.displayName}
             </h2>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Analyze suspicious messages and screenshots or access official cybercrime
-              guidance using the live CyberShield AI backend. Overview metrics, charts,
-              and alert tables below remain static demo data.
-            </p>
+            <BackendStatusBadge showRetry />
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to="/security-analysis"
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-            >
-              <ScanSearch className="h-4 w-4" aria-hidden="true" />
-              <span>Analyze Message / Image</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <Link
-              to="/emergency"
-              className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/12 px-4 py-2.5 text-sm font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-            >
-              <LifeBuoy className="h-4 w-4" aria-hidden="true" />
-              <span>Emergency Help</span>
-            </Link>
-            <Link
-              to="/threat-detection"
-              className="inline-flex items-center gap-2 rounded-xl border border-navy-600 bg-navy-900/70 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/40 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-            >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              <span>Threat Queue</span>
-            </Link>
-          </div>
+          <p className="max-w-2xl text-[13.5px] leading-relaxed text-[#697586]">
+            Access live scam analysis and verified cybercrime response resources below.
+            Overview telemetry, charts, and alert entries are clearly marked as sample data.
+          </p>
         </div>
 
-        {/* Live backend health & demo data transparency strip */}
-        <div className="relative mt-5 flex flex-col gap-2.5 rounded-xl border border-cyan-500/20 bg-navy-950/60 px-3.5 py-2.5 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2 sm:items-center">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400 sm:mt-0" aria-hidden="true" />
-            {status === 'online' && data ? (
-              <span>
-                Live API healthy (v{data.version}) &bull; AI provider:{' '}
-                <strong className="font-semibold text-slate-100">
-                  {data.ai_provider_configured ? 'Configured' : 'Rule-based fallback'}
-                </strong>{' '}
-                &bull; OCR:{' '}
-                <strong className="font-semibold text-slate-100">
-                  {data.ocr_initialized ? 'Ready' : 'Lazy-load on first scan'}
-                </strong>
-                . KPIs &amp; charts below are <strong className="font-semibold text-amber-200">Demo Data</strong>.
-              </span>
-            ) : status === 'checking' ? (
-              <span>Checking live backend health status&hellip; KPIs &amp; charts below are Demo Data.</span>
-            ) : (
-              <span>
-                Backend status unavailable{error ? `: ${error}` : '.'} Overview metrics remain{' '}
-                <strong className="font-semibold text-amber-200">Demo Data</strong>.
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={status === 'checking'}
-            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-navy-600 bg-navy-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3 w-3 ${status === 'checking' ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>Re-check API</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link to="/security-analysis" className="cs-btn-primary h-9 px-3.5 text-[13px]">
+            <ScanSearch className="h-4 w-4" aria-hidden="true" />
+            <span>Analyze Message / Image</span>
+          </Link>
+          <Link to="/emergency" className="cs-btn-secondary h-9 px-3.5 text-[13px]">
+            <LifeBuoy className="h-4 w-4 text-[#315E91]" aria-hidden="true" />
+            <span>Emergency Help</span>
+          </Link>
         </div>
       </section>
 
-      {/* Four overview KPI cards */}
-      <section aria-label="Overview demo metrics">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {OVERVIEW_METRICS.map((metric) => (
-            <StatCard key={metric.id} metric={metric} />
+      {/* Live backend status bar + quick launch */}
+      <section aria-label="Live platform tools and backend status" className="space-y-3">
+        <div className="cs-card overflow-hidden">
+          {/* Live health status strip */}
+          <div className="flex flex-col gap-2.5 border-b border-[#EEEDE8] bg-[#EEF3F9]/60 px-4 py-2.5 text-xs text-[#202938] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2 sm:items-center">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315E91] sm:mt-0" aria-hidden="true" />
+              {status === 'online' && data ? (
+                <span className="leading-relaxed">
+                  <strong className="font-semibold">Live backend operational</strong>{' '}
+                  <span className="font-mono text-[11px] text-[#4B5565]">(v{data.version})</span>
+                  <span className="mx-1.5 text-[#C9D8E8]">&middot;</span>
+                  AI provider:{' '}
+                  <strong className="font-medium">
+                    {data.ai_provider_configured ? 'Gemini configured' : 'Rule-based fallback'}
+                  </strong>
+                  <span className="mx-1.5 text-[#C9D8E8]">&middot;</span>
+                  OCR:{' '}
+                  <strong className="font-medium">
+                    {data.ocr_initialized ? 'Ready' : 'Initializes on first scan'}
+                  </strong>
+                </span>
+              ) : status === 'checking' ? (
+                <span className="text-[#4B5565]">Checking live backend health endpoint&hellip;</span>
+              ) : (
+                <span className="text-[#7A1E1E]">
+                  Live backend unreachable{error ? `: ${error}` : '.'} Analysis and emergency calls require connectivity.
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={status === 'checking'}
+              className="cs-btn-secondary h-7 w-fit shrink-0 px-2.5 text-[11.5px]"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${status === 'checking' ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Re-check API</span>
+            </button>
+          </div>
+
+          {/* 3-column live tool quick navigation */}
+          <div className="grid grid-cols-1 divide-y divide-[#EEEDE8] md:grid-cols-3 md:divide-x md:divide-y-0">
+            {QUICK_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <Link
+                  key={tool.title}
+                  to={tool.to}
+                  className="group flex items-start justify-between gap-3 p-4 transition-colors hover:bg-[#F8F7F3] focus:outline-none focus-visible:bg-[#EEF3F9]"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Icon className="h-4 w-4 shrink-0 text-[#315E91]" strokeWidth={1.85} aria-hidden="true" />
+                      <span className="text-[13.5px] font-semibold text-[#202938]">
+                        {tool.title}
+                      </span>
+                      <DemoBadge label={tool.badge} tone={tool.badgeTone} />
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#697586]">
+                      {tool.description}
+                    </p>
+                  </div>
+                  <ArrowRight
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#8892A2] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[#315E91]"
+                    aria-hidden="true"
+                  />
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Clearly demarcated Sample / Demo Telemetry section */}
+      <section aria-labelledby="demo-telemetry-heading" className="space-y-4">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              id="demo-telemetry-heading"
+              className="text-sm font-semibold tracking-[-0.01em] text-[#202938]"
+            >
+              Security Overview
+            </h3>
+            <DemoBadge label="Sample / Demo Data" tone="amber" />
+          </div>
+          <p className="text-xs text-[#697586]">
+            Static placeholder metrics for layout preview &mdash; not live security monitoring.
+          </p>
+        </div>
+
+        {/* Unified hairline-divided KPI bar */}
+        <div className="cs-card grid grid-cols-1 divide-y divide-[#EEEDE8] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+          {OVERVIEW_METRICS.map((metric, idx) => (
+            <div
+              key={metric.id}
+              className={`p-4 sm:p-5 ${
+                idx < 2 ? 'sm:border-b sm:border-[#EEEDE8] lg:border-b-0' : ''
+              } ${idx % 2 === 0 ? 'sm:border-r sm:border-[#EEEDE8] lg:border-r-0' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-[#697586]">
+                  {metric.label}
+                </span>
+                <DemoBadge label={metric.badgeLabel || 'Demo'} tone="slate" />
+              </div>
+              <p className="mt-2.5 text-[28px] font-semibold tracking-[-0.02em] text-[#202938] tabular-nums leading-none">
+                {metric.value}
+              </p>
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="text-[#697586]">{metric.sublabel}</span>
+                <span className={`font-medium ${TREND_COLORS[metric.trendTone] || TREND_COLORS.neutral}`}>
+                  {metric.trend.replace(' sample ', ' ').replace(' placeholder ', ' ')}
+                </span>
+              </div>
+            </div>
           ))}
         </div>
+
+        {/* Activity chart + category breakdown */}
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="xl:col-span-2">
+            <ThreatActivityChart dataByRange={THREAT_ACTIVITY_DATA} />
+          </div>
+          <div className="xl:col-span-1">
+            <ThreatBreakdownCard categories={THREAT_CATEGORIES} />
+          </div>
+        </div>
+
+        {/* Recent sample security alerts */}
+        <AlertsTable alerts={SECURITY_ALERTS} searchQuery={searchQuery} />
       </section>
-
-      {/* Threat activity chart + category breakdown */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <div className="xl:col-span-2">
-          <ThreatActivityChart dataByRange={THREAT_ACTIVITY_DATA} />
-        </div>
-        <div className="xl:col-span-1">
-          <ThreatBreakdownCard categories={THREAT_CATEGORIES} />
-        </div>
-      </div>
-
-      {/* Recent sample security alerts */}
-      <AlertsTable alerts={SECURITY_ALERTS} searchQuery={searchQuery} />
     </div>
   );
 }

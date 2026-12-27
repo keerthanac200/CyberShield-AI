@@ -15,18 +15,38 @@ import StatePanel from './StatePanel.jsx';
 import OfficialResourcesList from './OfficialResourcesList.jsx';
 
 const SEVERITY_BADGE_STYLES = {
-  critical: 'border-rose-500/40 bg-rose-500/15 text-rose-200',
-  high: 'border-orange-500/40 bg-orange-500/15 text-orange-200',
-  medium: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
-  low: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200',
+  critical: 'border-[#EFCACA] bg-[#FDF2F2] text-[#A62626]',
+  high: 'border-[#F2D2B8] bg-[#FEF5EE] text-[#A84A1A]',
+  medium: 'border-[#EAD9AE] bg-[#FCF8EC] text-[#8C6214]',
+  low: 'border-[#C9D8E8] bg-[#EEF3F9] text-[#315E91]',
 };
 
 const FLAG_OPTIONS = [
-  { key: 'money_lost', label: 'Money was transferred or deducted' },
-  { key: 'entered_credentials', label: 'Entered a username, email, or password' },
-  { key: 'entered_sensitive_info', label: 'Entered OTP, PIN, ID, or bank/card details' },
-  { key: 'downloaded_or_installed_app', label: 'Downloaded a file or installed an app/APK' },
-  { key: 'granted_remote_access', label: 'Granted remote access (screen share / control app)' },
+  {
+    key: 'money_lost',
+    label: 'Money was transferred or deducted',
+    hint: 'UPI, bank transfer, card charge, or wallet payment',
+  },
+  {
+    key: 'entered_credentials',
+    label: 'Entered a username, email, or password',
+    hint: 'Submitted login details on a suspicious webpage',
+  },
+  {
+    key: 'entered_sensitive_info',
+    label: 'Shared OTP, PIN, ID, or bank/card details',
+    hint: 'One-time codes, Aadhaar/PAN, CVV, or account number',
+  },
+  {
+    key: 'downloaded_or_installed_app',
+    label: 'Downloaded a file or installed an app/APK',
+    hint: 'Unknown attachment, installer, or unofficial app',
+  },
+  {
+    key: 'granted_remote_access',
+    label: 'Granted remote access to my device',
+    hint: 'Screen-sharing or remote control app session',
+  },
 ];
 
 const INITIAL_FORM = {
@@ -39,26 +59,50 @@ const INITIAL_FORM = {
   granted_remote_access: false,
 };
 
-function GuidanceList({ title, items = [], icon: Icon, iconColor, borderClass }) {
+function GuidanceSection({
+  title,
+  items = [],
+  icon: Icon,
+  headerColor,
+  borderClass,
+  bgClass = 'bg-white',
+  numbered = false,
+}) {
   if (!Array.isArray(items) || items.length === 0) return null;
 
   return (
-    <div className={`space-y-3 rounded-xl border bg-navy-900/75 p-4 ${borderClass}`}>
-      <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white">
-        <Icon className={`h-4 w-4 shrink-0 ${iconColor}`} aria-hidden="true" />
+    <div className={`space-y-3 rounded-md border p-4 ${borderClass} ${bgClass}`}>
+      <h4 className={`flex items-center gap-2 text-xs font-semibold tracking-wide uppercase ${headerColor}`}>
+        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{title}</span>
       </h4>
-      <ul className="space-y-2">
-        {items.map((item, idx) => (
-          <li
-            key={`${item}-${idx}`}
-            className="flex items-start gap-2 text-xs leading-relaxed text-slate-200"
-          >
-            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
+      {numbered ? (
+        <ol className="space-y-2.5">
+          {items.map((item, idx) => (
+            <li
+              key={`${item}-${idx}`}
+              className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[#202938]"
+            >
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#EFCACA]/50 font-mono text-[11px] font-semibold text-[#A62626]">
+                {idx + 1}
+              </span>
+              <span>{item}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ul className="space-y-2">
+          {items.map((item, idx) => (
+            <li
+              key={`${item}-${idx}`}
+              className="flex items-start gap-2 text-[13px] leading-relaxed text-[#202938]"
+            >
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#697586]" aria-hidden="true" />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -138,15 +182,26 @@ export default function WhatIfClickedPanel() {
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="cs-card space-y-6 p-5 sm:p-6">
+        <div className="border-b border-[#EEEDE8] pb-4">
+          <h3 className="text-[15px] font-semibold text-[#202938]">
+            Tell us what happened
+          </h3>
+          <p className="mt-1 text-[13px] text-[#697586]">
+            Select the closest option and check everything that applies. We will generate a
+            calm, prioritized set of recovery steps.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left: Incident type & context */}
+          <div className="space-y-5 lg:col-span-5">
             <div className="space-y-1.5">
               <label
                 htmlFor="incident-type-select"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="block text-[13px] font-medium text-[#202938]"
               >
-                What happened? (Optional)
+                1. Primary incident <span className="font-normal text-[#697586]">(optional)</span>
               </label>
               <select
                 id="incident-type-select"
@@ -155,30 +210,28 @@ export default function WhatIfClickedPanel() {
                   setForm((prev) => ({ ...prev, incident_type: event.target.value }))
                 }
                 disabled={isLoading}
-                className="h-10 w-full rounded-xl border border-navy-700 bg-navy-950/85 px-3 text-sm text-slate-100 focus:border-cyan-500/60 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+                className="cs-input h-10 w-full px-3 text-[13.5px]"
               >
-                <option value="" className="bg-navy-900">
-                  Auto-detect from checkboxes below / unsure
-                </option>
+                <option value="">Auto-detect from checkboxes / Not sure</option>
                 {INCIDENT_TYPES.map((item) => (
-                  <option key={item.value} value={item.value} className="bg-navy-900">
+                  <option key={item.value} value={item.value}>
                     {item.label}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="incident-details-input"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                  className="block text-[13px] font-medium text-[#202938]"
                 >
-                  Additional context (Optional)
+                  2. Brief context <span className="font-normal text-[#697586]">(optional)</span>
                 </label>
                 <span
                   className={`font-mono text-[11px] tabular-nums ${
-                    detailsOverLimit ? 'font-semibold text-rose-300' : 'text-slate-400'
+                    detailsOverLimit ? 'font-semibold text-[#A62626]' : 'text-[#697586]'
                   }`}
                 >
                   {form.details.length} / {VALIDATION_LIMITS.incidentDetailsMaxLength}
@@ -186,64 +239,79 @@ export default function WhatIfClickedPanel() {
               </div>
               <textarea
                 id="incident-details-input"
-                rows={4}
+                rows={5}
                 value={form.details}
                 onChange={(event) => {
                   setForm((prev) => ({ ...prev, details: event.target.value }));
                   if (error) setError(null);
                 }}
                 disabled={isLoading}
-                placeholder="Briefly describe what happened (e.g., bank SMS link, fake courier fee)..."
-                className="w-full resize-y rounded-xl border border-navy-700 bg-navy-950/85 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+                placeholder="Example: Clicked a fake courier fee SMS link about 10 minutes ago..."
+                className="cs-input w-full resize-y px-3.5 py-2.5 text-[13.5px] leading-relaxed"
               />
             </div>
           </div>
 
-          <fieldset className="space-y-2.5">
-            <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Select all that apply
+          {/* Right: Checkboxes */}
+          <fieldset className="space-y-2.5 lg:col-span-7">
+            <legend className="mb-1 text-[13px] font-medium text-[#202938]">
+              3. Select all that apply
             </legend>
-            {FLAG_OPTIONS.map((option) => (
-              <label
-                key={option.key}
-                className="flex cursor-pointer items-start gap-3 rounded-xl border border-navy-700/80 bg-navy-950/60 p-3 text-xs text-slate-200 transition-colors hover:border-cyan-500/40"
-              >
-                <input
-                  type="checkbox"
-                  checked={form[option.key]}
-                  onChange={(event) => updateFlag(option.key, event.target.checked)}
-                  disabled={isLoading}
-                  className="mt-0.5 h-4 w-4 rounded border-navy-600 bg-navy-900 text-cyan-500 focus:ring-cyan-400"
-                />
-                <span className="leading-relaxed">{option.label}</span>
-              </label>
-            ))}
+            <div className="space-y-2">
+              {FLAG_OPTIONS.map((option) => {
+                const checked = form[option.key];
+                return (
+                  <label
+                    key={option.key}
+                    className={`flex cursor-pointer items-start gap-3 rounded-md border px-3.5 py-3 transition-colors ${
+                      checked
+                        ? 'border-[#315E91] bg-[#EEF3F9]'
+                        : 'border-[#E6E5DF] bg-[#F8F7F3]/70 hover:border-[#D4D2C9] hover:bg-[#F3F1EB]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) => updateFlag(option.key, event.target.checked)}
+                      disabled={isLoading}
+                      className="mt-0.5 h-4 w-4 rounded border-[#C4C1B6] text-[#315E91] accent-[#315E91] focus:ring-[#315E91]"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="block text-[13px] font-medium text-[#202938]">
+                        {option.label}
+                      </span>
+                      <span className="block text-xs text-[#697586]">{option.hint}</span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
           </fieldset>
         </div>
 
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200/90">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3.5 py-2.5 text-xs leading-relaxed text-[#6B4A0E]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
           <span>
-            Privacy notice: Do NOT enter passwords, OTPs, PINs, CVVs, or full card
-            numbers. Sensitive details are never logged or echoed back by the backend.
+            Privacy notice: Do NOT enter passwords, OTPs, PINs, CVVs, or full card numbers.
+            Sensitive details are never logged or echoed back by the backend.
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[#EEEDE8] pt-4">
           <button
             type="submit"
             disabled={isLoading || detailsOverLimit}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            className="cs-btn-primary h-9 px-4 text-[13px]"
           >
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            <span>{isLoading ? 'Generating steps...' : 'Get Immediate Action Plan'}</span>
+            <span>{isLoading ? 'Preparing action plan...' : 'Get Immediate Action Plan'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleReset}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-850 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-50"
+            className="cs-btn-secondary h-9 px-3 text-[13px]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Reset form</span>
@@ -255,7 +323,7 @@ export default function WhatIfClickedPanel() {
         <StatePanel
           variant="loading"
           title="Preparing prioritized recovery steps..."
-          description="Requesting deterministic safety guidance from CyberShield AI."
+          description="Requesting structured safety guidance from the CyberShield AI backend."
           skeletonCount={4}
         />
       )}
@@ -271,25 +339,24 @@ export default function WhatIfClickedPanel() {
       )}
 
       {!isLoading && !error && result && (
-        <section
-          aria-live="polite"
-          className="space-y-5 rounded-2xl border border-cyan-500/30 bg-navy-950/75 p-5 shadow-lg shadow-black/20 sm:p-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-navy-700/70 pb-4">
+        <section aria-live="polite" className="cs-card space-y-5 p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEEDE8] pb-4">
             <div className="space-y-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Prioritized Safety Plan
+              <p className="text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+                Your Action Plan
               </p>
-              <h3 className="text-base font-semibold text-white">
+              <h3 className="text-lg font-semibold text-[#202938]">
                 Incident:{' '}
-                <span className="font-mono text-cyan-300">{result.incident_type}</span>
+                <span className="font-mono text-base font-medium text-[#315E91]">
+                  {result.incident_type}
+                </span>
               </h3>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {result.severity && (
                 <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                  className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-medium capitalize ${
                     SEVERITY_BADGE_STYLES[result.severity] || SEVERITY_BADGE_STYLES.medium
                   }`}
                 >
@@ -298,7 +365,7 @@ export default function WhatIfClickedPanel() {
               )}
               {result.risk_level && (
                 <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                  className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-medium capitalize ${
                     SEVERITY_BADGE_STYLES[result.risk_level] || SEVERITY_BADGE_STYLES.medium
                   }`}
                 >
@@ -309,33 +376,38 @@ export default function WhatIfClickedPanel() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <GuidanceList
+            <GuidanceSection
               title="Immediate Actions"
               items={result.immediate_actions}
               icon={AlertOctagon}
-              iconColor="text-rose-400"
-              borderClass="border-rose-500/35"
+              headerColor="text-[#A62626]"
+              borderClass="border-[#EFCACA]"
+              bgClass="bg-[#FDF2F2]/60"
+              numbered
             />
-            <GuidanceList
+            <GuidanceSection
               title="Next Steps"
               items={result.next_steps}
               icon={ListChecks}
-              iconColor="text-cyan-400"
-              borderClass="border-cyan-500/30"
+              headerColor="text-[#315E91]"
+              borderClass="border-[#C9D8E8]"
+              bgClass="bg-[#EEF3F9]/55"
             />
-            <GuidanceList
+            <GuidanceSection
               title="What NOT to Do"
               items={result.what_not_to_do}
               icon={Ban}
-              iconColor="text-amber-400"
-              borderClass="border-amber-500/30"
+              headerColor="text-[#8C6214]"
+              borderClass="border-[#EAD9AE]"
+              bgClass="bg-[#FCF8EC]/70"
             />
-            <GuidanceList
+            <GuidanceSection
               title="Evidence to Preserve"
               items={result.evidence_to_preserve}
               icon={Camera}
-              iconColor="text-emerald-400"
-              borderClass="border-emerald-500/30"
+              headerColor="text-[#1D6B48]"
+              borderClass="border-[#C5E0D0]"
+              bgClass="bg-[#F1F8F4]/70"
             />
           </div>
 
@@ -345,13 +417,10 @@ export default function WhatIfClickedPanel() {
           />
 
           {result.disclaimer && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-cyan-500/20 bg-navy-900/80 px-4 py-3 text-xs leading-relaxed text-slate-300">
-              <Info
-                className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400"
-                aria-hidden="true"
-              />
+            <div className="flex items-start gap-2 rounded-md border border-[#E6E5DF] bg-[#F3F1EB]/70 px-3.5 py-2.5 text-xs leading-relaxed text-[#4B5565]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315E91]" aria-hidden="true" />
               <div>
-                <span className="font-semibold text-cyan-200">Disclaimer: </span>
+                <span className="font-semibold text-[#202938]">Disclaimer: </span>
                 <span>{result.disclaimer}</span>
               </div>
             </div>

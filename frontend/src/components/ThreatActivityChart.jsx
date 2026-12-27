@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { BarChart3 } from 'lucide-react';
 import DemoBadge from './DemoBadge.jsx';
 
 const TIME_RANGES = [
@@ -12,30 +11,29 @@ const SERIES = [
   {
     key: 'blocked',
     label: 'Blocked Events',
-    color: '#22d3ee',
-    dotClass: 'bg-cyan-400',
-    gradientId: 'cs-grad-blocked',
-    fillOpacity: 0.24,
+    color: '#315E91',
+    dotClass: 'bg-[#315E91]',
+    fillId: 'cs-light-blocked',
+    fillOpacity: 0.1,
   },
   {
     key: 'suspicious',
     label: 'Suspicious Signals',
-    color: '#3b82f6',
-    dotClass: 'bg-blue-500',
-    gradientId: 'cs-grad-suspicious',
-    fillOpacity: 0.16,
+    color: '#C28B20',
+    dotClass: 'bg-[#C28B20]',
+    fillId: 'cs-light-suspicious',
+    fillOpacity: 0.07,
   },
   {
     key: 'critical',
     label: 'Critical Alerts',
-    color: '#fb7185',
-    dotClass: 'bg-rose-400',
-    gradientId: 'cs-grad-critical',
-    fillOpacity: 0.14,
+    color: '#C53030',
+    dotClass: 'bg-[#C53030]',
+    fillId: 'cs-light-critical',
+    fillOpacity: 0.06,
   },
 ];
 
-// Build smooth monotone-friendly cubic bezier SVG path through points
 function buildSmoothLinePath(points) {
   if (!points.length) return '';
   if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
@@ -69,10 +67,9 @@ export default function ThreatActivityChart({ dataByRange }) {
 
   const data = dataByRange[range] || [];
 
-  // SVG coordinate system
   const width = 760;
-  const height = 270;
-  const padding = { top: 20, right: 20, bottom: 34, left: 46 };
+  const height = 250;
+  const padding = { top: 16, right: 16, bottom: 32, left: 42 };
   const plotWidth = width - padding.left - padding.right;
   const plotHeight = height - padding.top - padding.bottom;
   const baselineY = padding.top + plotHeight;
@@ -88,7 +85,6 @@ export default function ThreatActivityChart({ dataByRange }) {
       }
     }
 
-    // Round peak up to a clean tick multiple
     const step = Math.ceil(peak / 4 / 10) * 10 || Math.ceil(peak / 4);
     const roundedMax = step * 4;
     const ticks = [0, step, step * 2, step * 3, roundedMax];
@@ -111,7 +107,6 @@ export default function ThreatActivityChart({ dataByRange }) {
   function toggleSeries(key) {
     setActiveSeries((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      // Ensure at least one series stays visible
       if (!Object.values(next).some(Boolean)) return prev;
       return next;
     });
@@ -126,33 +121,29 @@ export default function ThreatActivityChart({ dataByRange }) {
   return (
     <section
       aria-labelledby="threat-activity-heading"
-      className="flex h-full flex-col rounded-2xl border border-navy-700/80 bg-navy-900/85 p-5 shadow-lg shadow-black/20 sm:p-6"
+      className="cs-card flex h-full flex-col p-5"
     >
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-500/25">
-              <BarChart3 className="h-4 w-4" aria-hidden="true" />
-            </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
             <h2
               id="threat-activity-heading"
-              className="text-base font-semibold tracking-tight text-white"
+              className="text-[14.5px] font-semibold tracking-[-0.01em] text-[#202938]"
             >
-              Threat Activity
+              Threat Activity Trend
             </h2>
-            <DemoBadge label="Sample Data" tone="cyan" />
+            <DemoBadge label="Sample" tone="slate" />
           </div>
-          <p className="text-xs text-slate-400">
-            Simulated security event volume over time &mdash; not live telemetry.
+          <p className="mt-0.5 text-xs text-[#697586]">
+            Illustrative event volume across selected window (not live telemetry)
           </p>
         </div>
 
-        {/* Range segmented control */}
         <div
           role="group"
           aria-label="Select sample time window"
-          className="inline-flex w-fit items-center rounded-xl border border-navy-700/80 bg-navy-950/90 p-1"
+          className="inline-flex w-fit items-center rounded-md border border-[#E6E5DF] bg-[#F3F1EB] p-0.5"
         >
           {TIME_RANGES.map((item) => {
             const selected = range === item.key;
@@ -165,10 +156,10 @@ export default function ThreatActivityChart({ dataByRange }) {
                   setHoveredIndex(null);
                 }}
                 aria-pressed={selected}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                className={`rounded-[5px] px-2.5 py-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
                   selected
-                    ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-sm shadow-cyan-500/25'
-                    : 'text-slate-400 hover:text-slate-100'
+                    ? 'bg-white text-[#202938] shadow-[0_1px_2px_rgba(32,41,56,0.08)]'
+                    : 'text-[#697586] hover:text-[#202938]'
                 }`}
               >
                 {item.label}
@@ -178,8 +169,8 @@ export default function ThreatActivityChart({ dataByRange }) {
         </div>
       </div>
 
-      {/* Series legend toggles */}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      {/* Legend toggles */}
+      <div className="mt-3.5 flex flex-wrap items-center gap-2">
         {SERIES.map((series) => {
           const enabled = activeSeries[series.key];
           return (
@@ -188,10 +179,10 @@ export default function ThreatActivityChart({ dataByRange }) {
               type="button"
               onClick={() => toggleSeries(series.key)}
               aria-pressed={enabled}
-              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
                 enabled
-                  ? 'border-navy-600 bg-navy-850 text-slate-200'
-                  : 'border-navy-700/50 bg-transparent text-slate-500 line-through opacity-70'
+                  ? 'border-[#E6E5DF] bg-[#F8F7F3] text-[#202938]'
+                  : 'border-transparent bg-transparent text-[#8892A2] line-through'
               }`}
             >
               <span
@@ -206,20 +197,20 @@ export default function ThreatActivityChart({ dataByRange }) {
 
       {/* Chart viewport */}
       <div
-        className="relative mt-5 w-full flex-1"
+        className="relative mt-4 w-full flex-1"
         onMouseLeave={() => setHoveredIndex(null)}
       >
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-[240px] w-full overflow-visible sm:h-[270px]"
+          className="h-[220px] w-full overflow-visible sm:h-[250px]"
           role="img"
-          aria-label={`Threat activity sample area chart for ${range.toUpperCase()} window`}
+          aria-label={`Threat activity sample trend chart for ${range.toUpperCase()} window`}
         >
           <defs>
             {SERIES.map((series) => (
               <linearGradient
-                key={series.gradientId}
-                id={series.gradientId}
+                key={series.fillId}
+                id={series.fillId}
                 x1="0"
                 y1="0"
                 x2="0"
@@ -241,15 +232,14 @@ export default function ThreatActivityChart({ dataByRange }) {
                   y1={y}
                   x2={width - padding.right}
                   y2={y}
-                  stroke="#1e335c"
-                  strokeOpacity={tick === 0 ? 0.9 : 0.45}
-                  strokeDasharray={tick === 0 ? undefined : '4 5'}
+                  stroke={tick === 0 ? '#D4D2C9' : '#EEEDE8'}
+                  strokeWidth="1"
                 />
                 <text
                   x={padding.left - 10}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-slate-500 text-[11px] tabular-nums"
+                  className="fill-[#8892A2] text-[11px] tabular-nums"
                 >
                   {tick}
                 </text>
@@ -257,19 +247,19 @@ export default function ThreatActivityChart({ dataByRange }) {
             );
           })}
 
-          {/* Area fills */}
+          {/* Subtle area fills */}
           {SERIES.map((series) => {
             if (!activeSeries[series.key]) return null;
             return (
               <path
                 key={`area-${series.key}`}
                 d={buildAreaPath(seriesPoints[series.key], baselineY)}
-                fill={`url(#${series.gradientId})`}
+                fill={`url(#${series.fillId})`}
               />
             );
           })}
 
-          {/* Smooth strokes */}
+          {/* Lines */}
           {SERIES.map((series) => {
             if (!activeSeries[series.key]) return null;
             return (
@@ -278,27 +268,27 @@ export default function ThreatActivityChart({ dataByRange }) {
                 d={buildSmoothLinePath(seriesPoints[series.key])}
                 fill="none"
                 stroke={series.color}
-                strokeWidth="2.5"
+                strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             );
           })}
 
-          {/* Vertical hover guide line */}
+          {/* Vertical hover guide */}
           {hoveredIndex !== null && data.length > 0 && (
             <line
               x1={seriesPoints.blocked[hoveredIndex].x}
               y1={padding.top}
               x2={seriesPoints.blocked[hoveredIndex].x}
               y2={baselineY}
-              stroke="#38bdf8"
-              strokeOpacity="0.45"
-              strokeDasharray="3 4"
+              stroke="#C9D8E8"
+              strokeWidth="1"
+              strokeDasharray="3 3"
             />
           )}
 
-          {/* Data point nodes */}
+          {/* Nodes */}
           {SERIES.map((series) => {
             if (!activeSeries[series.key]) return null;
             return seriesPoints[series.key].map((pt, idx) => {
@@ -308,11 +298,10 @@ export default function ThreatActivityChart({ dataByRange }) {
                   key={`${series.key}-${pt.label}`}
                   cx={pt.x}
                   cy={pt.y}
-                  r={isHovered ? 5 : 3}
-                  fill="#0a1428"
+                  r={isHovered ? 4 : 2.5}
+                  fill="#FFFFFF"
                   stroke={series.color}
-                  strokeWidth={isHovered ? 2.5 : 2}
-                  className="transition-all duration-100"
+                  strokeWidth={isHovered ? 2.2 : 1.75}
                 />
               );
             });
@@ -328,8 +317,8 @@ export default function ThreatActivityChart({ dataByRange }) {
                 x={x}
                 y={height - 8}
                 textAnchor="middle"
-                className={`text-[11px] transition-colors ${
-                  isHovered ? 'fill-cyan-300 font-semibold' : 'fill-slate-400'
+                className={`text-[11px] ${
+                  isHovered ? 'fill-[#202938] font-semibold' : 'fill-[#697586]'
                 }`}
               >
                 {point.label}
@@ -337,7 +326,7 @@ export default function ThreatActivityChart({ dataByRange }) {
             );
           })}
 
-          {/* Invisible interactive hover bands */}
+          {/* Hit bands */}
           {data.map((point, index) => {
             const bandWidth = plotWidth / Math.max(data.length - 1, 1);
             const centerX = seriesPoints.blocked[index]?.x ?? padding.left;
@@ -364,34 +353,34 @@ export default function ThreatActivityChart({ dataByRange }) {
           })}
         </svg>
 
-        {/* Floating tooltip */}
         {hoveredPoint && (
           <div
-            className="pointer-events-none absolute top-2 z-20 w-44 rounded-xl border border-cyan-500/30 bg-[#071124]/95 p-3 shadow-2xl shadow-black/60 backdrop-blur-md"
+            className="pointer-events-none absolute top-2 z-20 w-44 rounded-md border border-[#E6E5DF] bg-white p-3"
             style={{
               left: hoveredXPercent > 65 ? undefined : `calc(${hoveredXPercent}% + 10px)`,
               right:
                 hoveredXPercent > 65
                   ? `calc(${100 - hoveredXPercent}% + 10px)`
                   : undefined,
+              boxShadow: '0 8px 24px rgba(32, 41, 56, 0.1), 0 2px 6px rgba(32, 41, 56, 0.05)',
             }}
           >
-            <div className="mb-1.5 flex items-center justify-between border-b border-navy-700/70 pb-1">
-              <span className="text-xs font-semibold text-white">
+            <div className="mb-1.5 flex items-center justify-between border-b border-[#EEEDE8] pb-1">
+              <span className="text-xs font-semibold text-[#202938]">
                 {hoveredPoint.label}
               </span>
-              <span className="text-[10px] font-medium uppercase tracking-wider text-cyan-400">
+              <span className="text-[10px] font-medium text-[#8C6214] uppercase">
                 Sample
               </span>
             </div>
             <ul className="space-y-1 text-xs">
               {SERIES.filter((s) => activeSeries[s.key]).map((s) => (
                 <li key={s.key} className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-slate-300">
+                  <span className="flex items-center gap-1.5 text-[#4B5565]">
                     <span className={`h-2 w-2 rounded-full ${s.dotClass}`} />
                     {s.label.split(' ')[0]}
                   </span>
-                  <span className="font-semibold text-white tabular-nums">
+                  <span className="font-semibold text-[#202938] tabular-nums">
                     {hoveredPoint[s.key]}
                   </span>
                 </li>

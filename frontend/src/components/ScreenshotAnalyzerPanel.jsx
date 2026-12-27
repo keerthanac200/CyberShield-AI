@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileImage, ImageUp, Lock, RotateCcw, ScanText } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  ClipboardCopy,
+  FileImage,
+  ImageUp,
+  Lock,
+  RotateCcw,
+  ScanText,
+} from 'lucide-react';
 import {
   analyzeScreenshot,
   validateScreenshotFile,
 } from '../services/cybershieldApi.js';
 import StatePanel from './StatePanel.jsx';
+import BrandedLoader from './BrandedLoader.jsx';
 import AnalysisResultCard from './AnalysisResultCard.jsx';
 
 function formatBytes(bytes) {
@@ -20,7 +30,9 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [validationMessage, setValidationMessage] = useState(null);
   const [result, setResult] = useState(null);
+  const [copiedText, setCopiedText] = useState(false);
 
   const fileInputRef = useRef(null);
   const abortRef = useRef(null);
@@ -46,14 +58,16 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
 
   function applyFile(file) {
     setResult(null);
+    setError(null);
+    setCopiedText(false);
     const validationErr = validateScreenshotFile(file);
     if (validationErr) {
       setSelectedFile(null);
-      setError(validationErr);
+      setValidationMessage(validationErr);
       return;
     }
     setSelectedFile(file);
-    setError(null);
+    setValidationMessage(null);
   }
 
   function handleFileChange(event) {
@@ -76,7 +90,9 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
     if (abortRef.current) abortRef.current.abort();
     setSelectedFile(null);
     setError(null);
+    setValidationMessage(null);
     setResult(null);
+    setCopiedText(false);
     setIsLoading(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -86,15 +102,26 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
     }
   }
 
+  async function handleCopyExtracted() {
+    if (!result?.extracted_text) return;
+    try {
+      await navigator.clipboard.writeText(result.extracted_text);
+      setCopiedText(true);
+      window.setTimeout(() => setCopiedText(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
+
   async function handleAnalyze() {
     if (!selectedFile) {
-      setError('Please select a JPG or PNG screenshot first.');
+      setValidationMessage('Please select a JPG or PNG screenshot first.');
       return;
     }
 
     const validationErr = validateScreenshotFile(selectedFile);
     if (validationErr) {
-      setError(validationErr);
+      setValidationMessage(validationErr);
       return;
     }
 
@@ -104,7 +131,9 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
 
     setIsLoading(true);
     setError(null);
+    setValidationMessage(null);
     setResult(null);
+    setCopiedText(false);
 
     try {
       const response = await analyzeScreenshot(selectedFile, {
@@ -125,7 +154,6 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
 
   return (
     <div className="space-y-5">
-      {/* Hidden native input */}
       <input
         ref={fileInputRef}
         id="screenshot-file-input"
@@ -135,102 +163,122 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
         className="sr-only"
       />
 
-      {/* Upload dropzone */}
-      <div
-        onDragOver={(event) => {
-          event.preventDefault();
-          if (!isDragging) setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={handleDrop}
-        className={`rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
-          isDragging
-            ? 'border-cyan-400 bg-cyan-500/10'
-            : 'border-navy-600 bg-navy-950/60 hover:border-cyan-500/50'
-        }`}
-      >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-500/25">
-          <ImageUp className="h-6 w-6" aria-hidden="true" />
-        </div>
-
-        <p className="mt-3 text-sm font-semibold text-white">
-          Upload a suspicious screenshot
-        </p>
-        <p className="mt-1 text-xs text-slate-400">
-          Drag and drop or browse &bull; Supports <span className="font-mono">.jpg</span>,{' '}
-          <span className="font-mono">.jpeg</span>, <span className="font-mono">.png</span>{' '}
-          (max 5 MB)
-        </p>
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={isLoading}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+      {/* Upload & preview surface */}
+      <div className="cs-card space-y-4 p-5">
+        <div
+          onDragOver={(event) => {
+            event.preventDefault();
+            if (!isDragging) setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          className={`flex flex-col items-center justify-center rounded-md border border-dashed px-6 py-8 text-center transition-colors ${
+            isDragging
+              ? 'border-[#315E91] bg-[#EEF3F9]'
+              : validationMessage
+                ? 'border-[#EFCACA] bg-[#FDF2F2]/60'
+                : 'border-[#D4D2C9] bg-[#F8F7F3] hover:border-[#315E91]/60 hover:bg-[#F3F1EB]'
+          }`}
         >
-          <FileImage className="h-4 w-4" aria-hidden="true" />
-          <span>{selectedFile ? 'Choose a different image' : 'Select screenshot'}</span>
-        </button>
-      </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#C9D8E8] bg-white text-[#315E91]">
+            <ImageUp className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </div>
 
-      {/* Selected file preview & actions */}
-      {selectedFile && (
-        <div className="flex flex-col gap-4 rounded-xl border border-navy-700/80 bg-navy-950/70 p-4 sm:flex-row sm:items-center">
-          {previewUrl && (
-            <img
-              src={previewUrl}
-              alt={`Preview of ${selectedFile.name}`}
-              className="h-24 w-24 shrink-0 rounded-lg border border-navy-700 object-cover bg-navy-900"
-            />
-          )}
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="truncate text-sm font-medium text-white">
-              {selectedFile.name}
-            </p>
-            <p className="font-mono text-xs text-slate-400">
-              {selectedFile.type || 'image'} &bull; {formatBytes(selectedFile.size)}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAnalyze}
-              disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-cyan-500/20 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-            >
-              <ScanText className="h-4 w-4" aria-hidden="true" />
-              <span>{isLoading ? 'Scanning...' : 'Scan Screenshot'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleReset()}
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-navy-600 bg-navy-850 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Remove</span>
-            </button>
-          </div>
+          <p className="mt-3 text-[13.5px] font-semibold text-[#202938]">
+            {isDragging ? 'Drop screenshot here' : 'Drop a suspicious screenshot to scan'}
+          </p>
+          <p className="mt-1 text-xs text-[#697586]">
+            Accepts <span className="font-mono text-[#4B5565]">.jpg</span>,{' '}
+            <span className="font-mono text-[#4B5565]">.jpeg</span>, and{' '}
+            <span className="font-mono text-[#4B5565]">.png</span> images up to 5 MB
+          </p>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isLoading}
+            className="cs-btn-secondary mt-4 h-8 px-3.5 text-xs"
+          >
+            <FileImage className="h-3.5 w-3.5 text-[#315E91]" aria-hidden="true" />
+            <span>{selectedFile ? 'Choose a different image' : 'Browse files'}</span>
+          </button>
         </div>
-      )}
 
-      <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200/90">
-        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-        <span>
-          Privacy notice: Crop or blur passwords, OTPs, PINs, CVVs, or full card
-          numbers before uploading any screenshot.
-        </span>
+        {/* Inline file validation feedback */}
+        {validationMessage && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-[#EFCACA] bg-[#FDF2F2] px-3.5 py-2.5 text-xs text-[#A62626]"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{validationMessage}</span>
+          </div>
+        )}
+
+        {/* Selected file preview bar */}
+        {selectedFile && (
+          <div className="flex flex-col gap-4 rounded-md border border-[#E6E5DF] bg-[#F8F7F3] p-3.5 sm:flex-row sm:items-center">
+            {previewUrl && (
+              <img
+                src={previewUrl}
+                alt={`Preview of ${selectedFile.name}`}
+                className="h-20 w-20 shrink-0 rounded-[4px] border border-[#E6E5DF] bg-white object-cover"
+              />
+            )}
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="truncate text-[13px] font-semibold text-[#202938]">
+                {selectedFile.name}
+              </p>
+              <p className="font-mono text-[11px] text-[#697586]">
+                {selectedFile.type || 'image'} &middot; {formatBytes(selectedFile.size)}
+              </p>
+              <p className="text-[11px] font-medium text-[#1D6B48]">
+                File validated &mdash; ready for OCR &amp; analysis
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={isLoading}
+                className="cs-btn-primary h-9 px-4 text-[13px]"
+              >
+                <ScanText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isLoading ? 'Processing...' : 'Scan Screenshot'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReset()}
+                disabled={isLoading}
+                className="cs-btn-secondary h-9 px-3 text-[13px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Remove</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3 py-2 text-[11.5px] leading-relaxed text-[#6B4A0E]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
+          <span>
+            Privacy notice: Crop or blur passwords, OTPs, PINs, CVVs, or full card numbers
+            before uploading any screenshot.
+          </span>
+        </div>
       </div>
 
+      {/* OCR + AI processing state */}
       {isLoading && (
-        <StatePanel
-          variant="loading"
-          title="Extracting text (OCR) and analyzing screenshot..."
-          description="The first OCR request can take up to a minute while the backend initializes English OCR models."
-          skeletonCount={3}
+        <BrandedLoader
+          variant="panel"
+          label="Extracting text and analyzing threats..."
+          description="Running RapidOCR text extraction followed by scam risk analysis. The first OCR request can take up to a minute while models initialize."
+          className="min-h-[260px]"
         />
       )}
 
+      {/* Request error state */}
       {!isLoading && error && (
         <StatePanel
           variant="error"
@@ -241,30 +289,65 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
         />
       )}
 
+      {/* OCR output + Analysis result */}
       {!isLoading && !error && result && (
-        <div className="space-y-4">
-          {/* File & OCR extracted text panel */}
-          <div className="space-y-2.5 rounded-xl border border-navy-700/80 bg-navy-900/75 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold uppercase tracking-wider text-slate-400">
-                Extracted OCR Text
-              </span>
-              <span className="font-mono text-[11px] text-slate-400">
-                {result.filename} &bull; {result.content_type} &bull;{' '}
-                {formatBytes(result.file_size_bytes)}
-              </span>
+        <div className="space-y-5">
+          <div className="cs-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E5DF] bg-[#F3F1EB]/70 px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[#202938]">
+                  Extracted OCR Text
+                </span>
+                <span className="font-mono text-[11px] text-[#697586]">
+                  {result.filename} &middot; {result.content_type} &middot;{' '}
+                  {formatBytes(result.file_size_bytes)}
+                </span>
+              </div>
+
+              {result.extracted_text && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyExtracted}
+                    className="cs-btn-secondary h-7 px-2.5 text-[11px]"
+                  >
+                    {copiedText ? (
+                      <>
+                        <Check className="h-3 w-3 text-[#1D6B48]" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  {onSwitchToMessageAnalyzer && (
+                    <button
+                      type="button"
+                      onClick={() => onSwitchToMessageAnalyzer(result.extracted_text || '')}
+                      className="cs-btn-secondary h-7 px-2.5 text-[11px]"
+                    >
+                      Send to Message Analyzer
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            {result.extracted_text ? (
-              <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-navy-700/70 bg-navy-950/85 p-3 font-mono text-xs leading-relaxed text-slate-200">
-                {result.extracted_text}
-              </pre>
-            ) : (
-              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-                No readable text was extracted from this image. Automated scam scoring
-                was skipped &mdash; do not treat this screenshot as safe.
-              </p>
-            )}
+            <div className="p-4">
+              {result.extracted_text ? (
+                <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[#E6E5DF] bg-[#F8F7F3] p-3.5 font-mono text-xs leading-relaxed text-[#202938]">
+                  {result.extracted_text}
+                </pre>
+              ) : (
+                <p className="rounded-md border border-[#EAD9AE] bg-[#FCF8EC] p-3 text-xs text-[#6B4A0E]">
+                  No readable text was extracted from this image. Automated scam scoring was
+                  skipped &mdash; do not treat this screenshot as safe.
+                </p>
+              )}
+            </div>
           </div>
 
           <AnalysisResultCard
