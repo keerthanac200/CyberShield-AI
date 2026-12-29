@@ -112,7 +112,7 @@ _UPI_HANDLES = (
     "federal", "rbl", "dbs", "citi", "hsbc", "abfspay", "ikwik", "pingpay",
 )
 _UPI_ID_RE = re.compile(
-    r"(?i)\b[A-Za-z0-9._\-]{2,64}@(?:" + "|".join(_UPI_HANDLES) + r")\b(?!\.)"
+    r"(?i)\b[A-Za-z0-9._\-]{2,64}@(?:" + "|".join(_UPI_HANDLES) + r")\b(?!\.[A-Za-z0-9])"
 )
 
 # Contextual lowercase/mixed PAN (requires explicit PAN cue so random words aren't masked)
@@ -337,25 +337,23 @@ def sanitize_url_for_storage(raw_url: str) -> str:
 
 
 def redact_sensitive_text(text: str, *, max_length: int = MAX_TARGET_SUMMARY_LENGTH) -> str:
-    """Redact credentials, OTPs, PINs, CVVs, Aadhaar/PAN, card numbers, and URL secrets."""
+    """Redact credentials, PII, tokens, and URL secrets before persisting analysis reports.
+
+    Reuses `redact_for_ai()` as the single source of truth (applied before collapsing
+    whitespace so newline-scoped password boundaries remain exact), then normalizes
+    whitespace and truncates to `max_length`.
+    """
     if not text:
         return ""
 
-    # Collapse whitespace to a compact single-line summary.
-    cleaned = " ".join(text.split())
+    # 1. Apply the hardened Phase 1A redaction pipeline before collapsing newlines.
+    cleaned = redact_for_ai(text)
 
-    # 1. Sanitize any embedded HTTP/HTTPS URLs first.
-    cleaned = _URL_IN_TEXT_RE.sub(lambda m: sanitize_url_for_storage(m.group(0)), cleaned)
+    # 2. Collapse whitespace to a compact single-line summary.
+    cleaned = " ".join(cleaned.split())
 
-    # 2. Redact PAN, long card/account numbers, and 12-digit Aadhaar-like sequences.
-    cleaned = _PAN_RE.sub("[REDACTED_PAN]", cleaned)
-    cleaned = _CARD_OR_ACCOUNT_RE.sub("[REDACTED_NUMBER]", cleaned)
-    cleaned = _AADHAAR_RE.sub("[REDACTED_ID]", cleaned)
-
-    # 3. Redact OTP/PIN/CVV/password values before or after keywords.
-    cleaned = _DIGITS_BEFORE_SECRET_RE.sub(r"[REDACTED]\2", cleaned)
-    cleaned = _SECRET_VALUE_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]", cleaned)
-    cleaned = _INDIC_SECRET_DIGITS_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]", cleaned)
+    # 3. Also enforce URL path/matrix/query sanitization via legacy helper defensively.
+    cleaned = _URL_IN_TEXT_RE.sub(_sanitize_url_match_preserve_punct, cleaned)
 
     if len(cleaned) <= max_length:
         return cleaned

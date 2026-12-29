@@ -1,5 +1,8 @@
 """Screenshot-Based Scam Detection API route using EasyOCR + centralized AI service."""
 
+import secrets
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.api.routes.reports import optional_client_id
@@ -13,7 +16,7 @@ from app.services.ocr_service import (
 )
 from app.services.report_service import save_screenshot_report
 from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
-from app.utils.validators import validate_screenshot_upload
+from app.utils.validators import ALLOWED_IMAGE_EXTENSIONS, validate_screenshot_upload
 
 router = APIRouter(prefix="/analyze", tags=["Screenshot Scam Detection"])
 
@@ -22,6 +25,14 @@ _NO_TEXT_DISCLAIMER = (
     "No readable text was extracted from this screenshot. This does NOT mean "
     "the screenshot or message is safe. Always verify senders and links independently."
 )
+
+
+def _generate_anonymous_filename(validated_name: str, content_type: str) -> str:
+    """Return a cryptographically random filename preserving only the allowed image extension."""
+    ext = Path(validated_name).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        ext = ".png" if content_type == "image/png" else ".jpg"
+    return f"screenshot_{secrets.token_hex(6)}{ext}"
 
 
 @router.post(
@@ -35,6 +46,8 @@ async def analyze_screenshot(
 ) -> ScreenshotAnalysisResponse:
     """Validate an uploaded screenshot, extract text with EasyOCR, and analyze via AI service."""
     safe_name, content_type, image_bytes = await validate_screenshot_upload(file)
+    anonymous_filename = _generate_anonymous_filename(safe_name, content_type)
+    del safe_name
     file_size_bytes = len(image_bytes)
 
     try:
@@ -64,7 +77,7 @@ async def analyze_screenshot(
         empty_response = ScreenshotAnalysisResponse(
             success=True,
             is_placeholder=False,
-            filename=safe_name,
+            filename=anonymous_filename,
             content_type=content_type,
             file_size_bytes=file_size_bytes,
             extracted_text="",
@@ -95,7 +108,7 @@ async def analyze_screenshot(
     response = ScreenshotAnalysisResponse(
         success=True,
         is_placeholder=False,
-        filename=safe_name,
+        filename=anonymous_filename,
         content_type=content_type,
         file_size_bytes=file_size_bytes,
         extracted_text=extracted_text,

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.models.schemas import (
     AnalysisType,
+    ReportBulkDeleteResponse,
     ReportDeleteResponse,
     ReportDetailResponse,
     ReportListResponse,
@@ -15,6 +16,7 @@ from app.models.schemas import (
 from app.services.report_service import (
     InvalidClientIdError,
     ReportStorageUnavailableError,
+    delete_all_client_reports,
     delete_client_report,
     get_client_report,
     get_client_summary,
@@ -140,6 +142,25 @@ async def get_report_detail_endpoint(
             detail="Report not found.",
         )
     return report
+
+
+@router.delete(
+    "",
+    response_model=ReportBulkDeleteResponse,
+    summary="Delete all saved reports belonging to the current client",
+)
+async def delete_all_reports_endpoint(
+    client_id: str = Depends(require_client_id),
+) -> ReportBulkDeleteResponse:
+    """Delete every saved report strictly belonging to X-Client-Id (idempotent)."""
+    try:
+        deleted_count = await delete_all_client_reports(client_scope=client_id)
+    except ReportStorageUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_STORAGE_UNAVAILABLE_DETAIL,
+        ) from exc
+    return ReportBulkDeleteResponse(success=True, deleted_count=deleted_count)
 
 
 @router.delete(

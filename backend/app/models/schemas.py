@@ -533,3 +533,10 @@ class ReportDeleteResponse(BaseModel):
 
     success: bool = True
     deleted_id: str
+
+
+class ReportBulkDeleteResponse(BaseModel):
+    """Confirmation payload after deleting all saved reports for a client."""
+
+    success: bool = True
+    deleted_count: int = Field(..., ge=0)

@@ -557,8 +557,11 @@ Backed by **Neon PostgreSQL** (`DATABASE_URL` with `sslmode=require`, via `psyco
 
 ### Privacy & Redaction
 - Never stores raw screenshot image bytes.
-- Never stores raw URL query parameter values, `;matrix` path parameters, fragments, or embedded `user:pass@` credentials.
-- Redacts OTPs, passwords, PINs, MPINs, CVVs, Aadhaar-like 12-digit numbers, PAN numbers, and 13–19 digit card/account numbers before storing `target_summary` (max 240 chars).
+- Replaces uploaded screenshot filenames with cryptographically random anonymous filenames (`screenshot_<12hex>.jpg|.jpeg|.png`) in both API responses and persisted reports; empty OCR summaries use `"Screenshot (no readable text extracted)"`.
+- Reuses the hardened Phase 1A redaction pipeline (`redact_for_ai()`) before persisting `target_summary`, `explanation`, `suspicious_indicators`, `confirmed_threats`, `suspicious_characteristics`, `informational_observations`, and `recommended_actions`.
+- Redacts Indian mobile numbers, emails, UPI IDs, PAN/Aadhaar, contextual bank account numbers, card numbers, OTPs, passwords (incl. multi-word and Indic-labelled), PIN/MPIN/CVV, JWT/Bearer/API keys, cookies/sessions/SID/auth/short tokens, and sensitive URL userinfo/matrix/query/fragment/path emails/opaque path tokens/schemeless query URLs.
+- Supports optional `REPORT_RETENTION_DAYS` (default **`0` = disabled**, valid active range `7`–`365` days). When enabled, expired records are purged non-fatally using parameterized SQL against `created_at`.
+- Applies baseline security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`) and `Cache-Control: no-store` on `/api/v1/reports*`, `/api/v1/analyze/*`, and `/api/v1/chat`.
 
 ### Endpoints
 
@@ -567,6 +570,7 @@ Backed by **Neon PostgreSQL** (`DATABASE_URL` with `sslmode=require`, via `psyco
 | **`GET /api/v1/reports`** | Paginated list of saved reports | `analysis_type` (`message` \| `screenshot` \| `url`), `risk_level` (`low` \| `medium` \| `high` \| `critical`), `page` (default `1`), `page_size` (default `20`, max `100`) • Errors: `422`, `503` |
 | **`GET /api/v1/reports/summary`** | Aggregate counts by type and risk level | Optional `analysis_type` • Errors: `422`, `503` |
 | **`GET /api/v1/reports/{report_id}`** | Full redacted details of one report | `report_id` (UUID) • Errors: `404`, `422`, `503` |
+| **`DELETE /api/v1/reports`** | Delete **all** saved reports belonging to `X-Client-Id` (idempotent) | Returns `{"success": true, "deleted_count": int}` • Errors: `422`, `503` |
 | **`DELETE /api/v1/reports/{report_id}`** | Delete one saved report | `report_id` (UUID) • Errors: `404`, `422`, `503` |
 
 ### Example `GET /api/v1/reports?analysis_type=url&page=1&page_size=20`

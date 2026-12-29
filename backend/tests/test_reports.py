@@ -136,7 +136,8 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertEqual(detail.status_code, 200)
         d = detail.json()
         self.assertEqual(d["analysis_type"], "screenshot")
-        self.assertEqual(d["filename"], "scam_alert.png")
+        self.assertNotIn("scam_alert", d["filename"].lower())
+        self.assertRegex(d["filename"], r"^screenshot_[0-9a-f]{12}\.png$")
         self.assertEqual(d["content_type"], "image/png")
         self.assertNotIn("image_bytes", d)
 

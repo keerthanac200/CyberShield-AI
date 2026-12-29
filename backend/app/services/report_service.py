@@ -39,6 +39,9 @@ from app.utils.redaction import redact_sensitive_text, sanitize_url_for_storage
 logger = logging.getLogger(__name__)
 
 _CONNECT_TIMEOUT_SECONDS = 10
+MIN_RETENTION_DAYS = 7
+MAX_RETENTION_DAYS = 365
+_EMPTY_OCR_SUMMARY = "Screenshot (no readable text extracted)"
 _SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS analysis_reports (
@@ -137,6 +140,8 @@ class ReportRepository(Protocol):
     ) -> tuple[list[ReportSummaryItem], int]: ...
     def get_report(self, *, client_scope: str, report_id: str) -> ReportDetailResponse | None: ...
     def delete_report(self, *, client_scope: str, report_id: str) -> bool: ...
+    def delete_all_for_client(self, *, client_scope: str) -> int: ...
+    def purge_expired_reports(self, *, retention_days: int) -> int: ...
     def get_summary(
         self,
         *,
@@ -171,6 +176,28 @@ def get_database_url() -> str | None:
         logger.warning("Ignoring DATABASE_URL with unsupported scheme (expected postgresql://).")
         return None
     return raw
+
+
+def get_report_retention_days() -> int:
+    """Read optional REPORT_RETENTION_DAYS (default 0 = disabled; valid active range 7..365)."""
+    raw = os.getenv("REPORT_RETENTION_DAYS", "0").strip()
+    if not raw:
+        return 0
+    try:
+        days = int(raw)
+    except ValueError:
+        logger.warning("Invalid REPORT_RETENTION_DAYS configuration; retention cleanup disabled.")
+        return 0
+    if days == 0:
+        return 0
+    if days < MIN_RETENTION_DAYS or days > MAX_RETENTION_DAYS:
+        logger.warning(
+            "REPORT_RETENTION_DAYS out of supported range (%d..%d); retention cleanup disabled.",
+            MIN_RETENTION_DAYS,
+            MAX_RETENTION_DAYS,
+        )
+        return 0
+    return days
 
 
 def _record_to_summary(record: ReportRecord) -> ReportSummaryItem:
@@ -426,6 +453,28 @@ class PostgresReportRepository:
             conn.commit()
         return deleted
 
+    def delete_all_for_client(self, *, client_scope: str) -> int:
+        self.ensure_schema()
+        sql = "DELETE FROM analysis_reports WHERE client_scope = %s"
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (client_scope,))
+                deleted_count = max(0, int(cur.rowcount or 0))
+            conn.commit()
+        return deleted_count
+
+    def purge_expired_reports(self, *, retention_days: int) -> int:
+        if retention_days <= 0:
+            return 0
+        self.ensure_schema()
+        sql = "DELETE FROM analysis_reports WHERE created_at < NOW() - make_interval(days => %s)"
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (retention_days,))
+                deleted_count = max(0, int(cur.rowcount or 0))
+            conn.commit()
+        return deleted_count
+
     def get_summary(
         self,
         *,
@@ -523,6 +572,25 @@ class InMemoryReportRepository:
             del self._records[report_id]
             return True
 
+    def delete_all_for_client(self, *, client_scope: str) -> int:
+        with self._lock:
+            to_delete = [rid for rid, rec in self._records.items() if rec.client_scope == client_scope]
+            for rid in to_delete:
+                del self._records[rid]
+            return len(to_delete)
+
+    def purge_expired_reports(self, *, retention_days: int) -> int:
+        if retention_days <= 0:
+            return 0
+        from datetime import timedelta
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+        with self._lock:
+            expired = [rid for rid, rec in self._records.items() if rec.created_at < cutoff]
+            for rid in expired:
+                del self._records[rid]
+            return len(expired)
+
     def get_summary(
         self,
         *,
@@ -590,6 +658,29 @@ def is_database_configured() -> bool:
     return _override_repo is not None or (is_reports_enabled() and get_database_url() is not None)
 
 
+async def run_retention_cleanup_if_enabled() -> int:
+    """Purge expired reports only when REPORT_RETENTION_DAYS is explicitly set (> 0).
+
+    Non-blocking and non-fatal: logs only the integer deletion count and generic status.
+    """
+    retention_days = get_report_retention_days()
+    if retention_days <= 0:
+        return 0
+    repo = get_report_repository()
+    if repo is None:
+        return 0
+    try:
+        deleted_count = await asyncio.to_thread(
+            repo.purge_expired_reports,
+            retention_days=retention_days,
+        )
+        logger.info("Report retention cleanup completed (deleted=%d).", deleted_count)
+        return deleted_count
+    except Exception:
+        logger.warning("Report retention cleanup failed; continuing without interrupting service.")
+        return 0
+
+
 async def init_report_storage() -> None:
     """Idempotently create DB schema at startup without blocking app boot on failure."""
     repo = get_report_repository()
@@ -600,6 +691,8 @@ async def init_report_storage() -> None:
         logger.info("Report storage schema initialized.")
     except Exception:
         logger.warning("Report storage unavailable at startup; analysis endpoints will run without persistence.")
+        return
+    await run_retention_cleanup_if_enabled()
 
 
 async def _try_save(record: ReportRecord) -> str | None:
@@ -665,7 +758,7 @@ async def save_screenshot_report(
     summary = (
         redact_sensitive_text(response.extracted_text)
         if response.extracted_text.strip()
-        else f"Screenshot: {response.filename} (no readable text extracted)"
+        else _EMPTY_OCR_SUMMARY
     )
     record = ReportRecord(
         id=str(uuid.uuid4()),
@@ -787,6 +880,20 @@ async def delete_client_report(*, client_scope: str, report_id: str) -> bool:
         raise
     except Exception as exc:
         raise ReportStorageUnavailableError("Unable to delete report.") from exc
+
+
+async def delete_all_client_reports(*, client_scope: str) -> int:
+    repo = get_report_repository()
+    if repo is None:
+        raise ReportStorageUnavailableError("Report storage is not configured.")
+    try:
+        deleted_count = await asyncio.to_thread(repo.delete_all_for_client, client_scope=client_scope)
+        logger.info("bulk_report_delete completed (deleted=%d).", deleted_count)
+        return deleted_count
+    except ReportStorageUnavailableError:
+        raise
+    except Exception as exc:
+        raise ReportStorageUnavailableError("Unable to delete reports.") from exc
 
 
 async def get_client_summary(

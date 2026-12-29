@@ -94,7 +94,8 @@ class TestScreenshotEndpoint(unittest.TestCase):
         self.assertNotIn("..", body["filename"])
         self.assertNotIn("\\", body["filename"])
         self.assertNotIn("/", body["filename"])
-        self.assertEqual(body["filename"], "evil_name__1_.png")
+        self.assertNotIn("evil", body["filename"].lower())
+        self.assertRegex(body["filename"], r"^screenshot_[0-9a-f]{12}\.png$")
         self.assertEqual(body["content_type"], "image/png")
         self.assertEqual(body["file_size_bytes"], len(VALID_PNG_BYTES))
         self.assertIn(body["risk_level"], {"low", "medium", "high", "critical"})
@@ -125,7 +126,8 @@ class TestScreenshotEndpoint(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertFalse(body["is_placeholder"])
-        self.assertEqual(body["filename"], "scam_alert.jpg")
+        self.assertNotIn("scam_alert", body["filename"].lower())
+        self.assertRegex(body["filename"], r"^screenshot_[0-9a-f]{12}\.jpg$")
         self.assertEqual(body["content_type"], "image/jpeg")
 
     def test_unsupported_format_rejected(self) -> None:

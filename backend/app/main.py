@@ -46,6 +46,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+def _is_sensitive_no_store_path(path: str) -> bool:
+    return (
+        path == "/api/v1/reports"
+        or path.startswith("/api/v1/reports/")
+        or path.startswith("/api/v1/analyze/")
+        or path == "/api/v1/chat"
+    )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Apply baseline security headers and no-store caching on sensitive API routes."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if _is_sensitive_no_store_path(request.url.path):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_origins(),
@@ -59,8 +80,15 @@ app.include_router(api_v1_router)
 
 @app.exception_handler(Exception)
 async def safe_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Return a safe generic error response without exposing internal exceptions."""
-    logger.exception("Unhandled error while processing %s %s", request.method, request.url.path)
+    """Return a safe generic error response without exposing internal details or sensitive paths."""
+    route = request.scope.get("route")
+    route_label = getattr(route, "path", "[unmatched]")
+    logger.error(
+        "Unhandled error while processing %s %s (exception=%s)",
+        request.method,
+        route_label,
+        type(exc).__name__,
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
