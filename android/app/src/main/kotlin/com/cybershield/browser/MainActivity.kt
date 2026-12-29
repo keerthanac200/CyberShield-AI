@@ -12,17 +12,60 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.cybershield.browser.data.ClientIdStore
+import com.cybershield.browser.data.HttpReportsClient
+import com.cybershield.browser.data.HttpUrlScannerClient
+import com.cybershield.browser.data.ReportsRepository
+import com.cybershield.browser.data.SharedPreferencesClientIdStore
+import com.cybershield.browser.data.UrlScanRepository
 import com.cybershield.browser.ui.BrowserScreen
 import com.cybershield.browser.ui.BrowserViewModel
+import com.cybershield.browser.ui.ReportsViewModel
 import com.cybershield.browser.ui.theme.CyberShieldBrowserTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val browserViewModel: BrowserViewModel by viewModels()
+    private val clientIdStore: ClientIdStore by lazy {
+        SharedPreferencesClientIdStore(applicationContext)
+    }
+
+    private val browserViewModel: BrowserViewModel by viewModels {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return BrowserViewModel(
+                    scanRepository = UrlScanRepository(
+                        api = HttpUrlScannerClient(
+                            endpointUrl = BuildConfig.URL_SCAN_ENDPOINT,
+                            clientIdProvider = clientIdStore::getClientId,
+                        ),
+                    ),
+                ) as T
+            }
+        }
+    }
+
+    private val reportsViewModel: ReportsViewModel by viewModels {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ReportsViewModel(
+                    repository = ReportsRepository(
+                        api = HttpReportsClient(
+                            baseUrl = BuildConfig.API_BASE_URL,
+                            clientIdProvider = clientIdStore::getClientId,
+                        ),
+                    ),
+                ) as T
+            }
+        }
+    }
 
     private val defaultBrowserRoleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -47,6 +90,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     BrowserScreen(
                         viewModel = browserViewModel,
+                        reportsViewModel = reportsViewModel,
                         onRequestDefaultBrowser = ::requestDefaultBrowserRole,
                     )
                 }

@@ -45,6 +45,7 @@ fun HomeScreen(
     onOpenUrl: (String) -> Unit,
     isDefaultBrowser: Boolean = false,
     onRequestDefaultBrowser: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -174,6 +175,36 @@ fun HomeScreen(
                     ) {
                         Text(text = stringResource(R.string.action_set_default_browser))
                     }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(R.string.reports_home_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.reports_home_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = onOpenReports,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = stringResource(R.string.action_view_reports))
                 }
             }
         }

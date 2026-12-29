@@ -38,6 +38,11 @@ android {
     versionName = "1.0"
     buildConfigField(
       "String",
+      "API_BASE_URL",
+      "\"https://cybershield-ai-1w3o.onrender.com\"",
+    )
+    buildConfigField(
+      "String",
       "URL_SCAN_ENDPOINT",
       "\"https://cybershield-ai-1w3o.onrender.com/api/v1/analyze/url\"",
     )

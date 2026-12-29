@@ -48,6 +48,7 @@ fun BrowserToolbar(
     onForward: () -> Unit,
     onRefreshOrStop: () -> Unit,
     onHome: () -> Unit,
+    onOpenReports: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -197,6 +198,18 @@ fun BrowserToolbar(
                     Icon(
                         painter = painterResource(R.drawable.ic_home),
                         contentDescription = stringResource(R.string.cd_home),
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        onOpenReports()
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_reports),
+                        contentDescription = stringResource(R.string.cd_reports),
                     )
                 }
             }

@@ -32,6 +32,7 @@ data class UrlScanResult(
     val suspiciousCharacteristics: List<String> = emptyList(),
     val informationalObservations: List<String> = emptyList(),
     val alternateSafeUrl: String? = null,
+    val reportId: String? = null,
 )
 
 /**
@@ -87,6 +88,7 @@ object UrlScanJson {
         val cached = (root["cached"] as? Boolean) ?: false
         val disclaimer = (root["disclaimer"] as? String)?.takeIf { it.isNotBlank() }
             ?: DEFAULT_DISCLAIMER
+        val reportId = (root["report_id"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
         return UrlScanResult(
             action = action,
@@ -107,6 +109,7 @@ object UrlScanJson {
             confirmedThreats = confirmedThreats,
             suspiciousCharacteristics = suspiciousCharacteristics,
             informationalObservations = informationalObservations,
+            reportId = reportId,
         )
     }
 
@@ -168,7 +171,7 @@ object UrlScanJson {
 /**
  * Compact strict JSON parser for decoding backend scan responses without external libraries.
  */
-private class MinimalJsonParser(private val source: String) {
+internal class MinimalJsonParser(private val source: String) {
     private var index = 0
 
     fun parseValue(): Any? {

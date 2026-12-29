@@ -33,6 +33,7 @@ fun interface UrlScannerApi {
  */
 class HttpUrlScannerClient(
     private val endpointUrl: String,
+    private val clientIdProvider: (() -> String)? = null,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
 ) : UrlScannerApi {
@@ -55,6 +56,10 @@ class HttpUrlScannerClient(
                     readTimeout = readTimeoutMs
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
+                    val clientId = clientIdProvider?.invoke()?.trim().orEmpty()
+                    if (clientId.isNotEmpty()) {
+                        setRequestProperty(HEADER_CLIENT_ID, clientId)
+                    }
                 }
 
                 val payloadBytes = UrlScanJson.buildRequestJson(url, includeAi)
@@ -115,6 +120,7 @@ class HttpUrlScannerClient(
     }
 
     companion object {
+        const val HEADER_CLIENT_ID = "X-Client-Id"
         const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
         const val DEFAULT_READ_TIMEOUT_MS = 25_000
         private const val MAX_RESPONSE_BYTES = 64 * 1024

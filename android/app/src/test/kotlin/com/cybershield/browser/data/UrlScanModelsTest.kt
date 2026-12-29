@@ -96,6 +96,40 @@ class UrlScanModelsTest {
         assertEquals(listOf("Blocked embedded script"), parsed!!.confirmedThreats)
         assertEquals(listOf("Unverified domain resemblance"), parsed.suspiciousCharacteristics)
         assertEquals(listOf("Uncommon domain extension (.shop)"), parsed.informationalObservations)
+        assertNull(parsed.reportId)
+    }
+
+    @Test
+    fun parseResponseJson_parsesOptionalReportId() {
+        val jsonWithReport = """
+            {
+              "action": "allow",
+              "risk_level": "low",
+              "risk_score": 0,
+              "scheme": "https",
+              "normalized_host": "google.com",
+              "sanitized_url": "https://google.com",
+              "report_id": "90214ca6-49b4-4d4c-b679-35af573b9b80"
+            }
+        """.trimIndent()
+        val withId = UrlScanJson.parseResponseJson(jsonWithReport, "https://google.com")
+        assertNotNull(withId)
+        assertEquals("90214ca6-49b4-4d4c-b679-35af573b9b80", withId!!.reportId)
+
+        val jsonNullReport = """
+            {
+              "action": "allow",
+              "risk_level": "low",
+              "risk_score": 0,
+              "scheme": "https",
+              "normalized_host": "google.com",
+              "sanitized_url": "https://google.com",
+              "report_id": null
+            }
+        """.trimIndent()
+        val withoutId = UrlScanJson.parseResponseJson(jsonNullReport, "https://google.com")
+        assertNotNull(withoutId)
+        assertNull(withoutId!!.reportId)
     }
 
     @Test

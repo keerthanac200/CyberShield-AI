@@ -49,19 +49,47 @@ import com.cybershield.browser.ui.components.ApkDownloadDialog
 import com.cybershield.browser.ui.components.BlockedOverlay
 import com.cybershield.browser.ui.components.BrowserToolbar
 import com.cybershield.browser.ui.components.HomeScreen
+import com.cybershield.browser.ui.components.ReportsScreen
 import com.cybershield.browser.ui.components.WarningOverlay
 
 @Composable
 fun BrowserScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowserViewModel = viewModel(),
+    reportsViewModel: ReportsViewModel? = null,
     onRequestDefaultBrowser: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val reportsState = reportsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var showReports by remember { mutableStateOf(false) }
+
+    val openReports: () -> Unit = {
+        if (reportsViewModel != null) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            showReports = true
+            reportsViewModel.loadInitialOrRefresh(forceRefresh = true)
+        }
+    }
+
+    // If an external link starts scanning or blocks while Reports is open, surface the verdict.
+    LaunchedEffect(state.isScanning, state.pendingLoad) {
+        if (showReports && (state.isScanning || state.pendingLoad != null)) {
+            showReports = false
+        }
+    }
+    var initialBlockedInReports by remember(showReports) { mutableStateOf(state.blockedResult) }
+    LaunchedEffect(state.blockedResult, showReports) {
+        if (showReports && state.blockedResult != null && state.blockedResult !== initialBlockedInReports) {
+            showReports = false
+        } else if (!showReports) {
+            initialBlockedInReports = state.blockedResult
+        }
+    }
 
     // Ensure address-bar focus is cleared and the soft keyboard is dismissed whenever
     // a BLOCK or WARN overlay is displayed so the verdict screen is fully visible.
@@ -121,16 +149,24 @@ fun BrowserScreen(
         }
     }
 
-    val handleBack = !state.isHome ||
+    val handleBack = showReports ||
+        !state.isHome ||
         state.isScanning ||
         state.pendingWarning != null ||
         state.pendingDownload != null ||
         state.blockedResult != null
     BackHandler(enabled = handleBack) {
-        viewModel.goBack()
+        when {
+            showReports && reportsViewModel != null && reportsState?.selectedReportId != null -> {
+                reportsViewModel.closeReportDetail()
+            }
+            showReports -> showReports = false
+            else -> viewModel.goBack()
+        }
     }
 
-    val hideWebView = state.isHome ||
+    val hideWebView = showReports ||
+        state.isHome ||
         state.isScanning ||
         state.pendingWarning != null ||
         state.blockedResult != null
@@ -140,46 +176,49 @@ fun BrowserScreen(
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
-        BrowserToolbar(
-            state = state,
-            onAddressChanged = viewModel::onAddressInputChanged,
-            onSubmitAddress = { viewModel.submitAddress() },
-            onBack = viewModel::goBack,
-            onForward = viewModel::goForward,
-            onRefreshOrStop = viewModel::refreshOrStop,
-            onHome = viewModel::goHome,
-        )
+        if (!showReports) {
+            BrowserToolbar(
+                state = state,
+                onAddressChanged = viewModel::onAddressInputChanged,
+                onSubmitAddress = { viewModel.submitAddress() },
+                onBack = viewModel::goBack,
+                onForward = viewModel::goForward,
+                onRefreshOrStop = viewModel::refreshOrStop,
+                onHome = viewModel::goHome,
+                onOpenReports = openReports,
+            )
 
-        state.securityNotice?.let { notice ->
-            Surface(
-                color = if (state.isNoticeError) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            state.securityNotice?.let { notice ->
+                Surface(
+                    color = if (state.isNoticeError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.isNoticeError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = viewModel::dismissNotice) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.cd_dismiss_notice),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    ) {
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.isNoticeError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(onClick = viewModel::dismissNotice) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.cd_dismiss_notice),
+                            )
+                        }
                     }
                 }
             }
@@ -214,6 +253,28 @@ fun BrowserScreen(
             )
 
             when {
+                showReports && reportsViewModel != null && reportsState != null -> {
+                    ReportsScreen(
+                        state = reportsState,
+                        onClose = {
+                            reportsViewModel.closeReportDetail()
+                            showReports = false
+                        },
+                        onRefresh = { reportsViewModel.loadInitialOrRefresh(forceRefresh = true) },
+                        onSelectTypeFilter = reportsViewModel::selectTypeFilter,
+                        onSelectRiskFilter = reportsViewModel::selectRiskFilter,
+                        onClearFilters = reportsViewModel::clearFilters,
+                        onLoadMore = reportsViewModel::loadNextPage,
+                        onOpenReport = reportsViewModel::openReportDetail,
+                        onCloseDetail = reportsViewModel::closeReportDetail,
+                        onRetryDetail = reportsViewModel::retrySelectedDetail,
+                        onRequestDelete = reportsViewModel::requestDelete,
+                        onCancelDelete = reportsViewModel::cancelDelete,
+                        onConfirmDelete = reportsViewModel::confirmDelete,
+                        onDismissStatus = reportsViewModel::dismissStatusMessage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 state.blockedResult != null -> {
                     val blocked = state.blockedResult!!
                     key(blocked.sanitizedUrl, blocked.explanation, blocked.riskScore) {
@@ -272,6 +333,7 @@ fun BrowserScreen(
                         onOpenUrl = { url -> viewModel.submitAddress(url) },
                         isDefaultBrowser = state.isDefaultBrowser,
                         onRequestDefaultBrowser = onRequestDefaultBrowser,
+                        onOpenReports = openReports,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
