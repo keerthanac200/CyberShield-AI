@@ -1,8 +1,31 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val keystoreProps = Properties().apply {
+  val propsFile = rootProject.file("keystore.properties")
+  if (propsFile.isFile) {
+    propsFile.inputStream().use { load(it) }
+  }
+}
+
+fun resolveSigningValue(envName: String, propName: String): String? =
+  System.getenv(envName)?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty(propName)?.trim()?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = resolveSigningValue("CYBERSHIELD_STORE_FILE", "storeFile")?.let { file(it) }
+val releaseStorePassword = resolveSigningValue("CYBERSHIELD_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = resolveSigningValue("CYBERSHIELD_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = resolveSigningValue("CYBERSHIELD_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = releaseStoreFile != null &&
+  releaseStoreFile.isFile &&
+  releaseStorePassword != null &&
+  releaseKeyAlias != null &&
+  releaseKeyPassword != null
 
 android {
   namespace = "com.cybershield.browser"
@@ -20,9 +43,25 @@ android {
     )
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = releaseStoreFile
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
+  }
+
   buildTypes {
     release {
+      isDebuggable = false
       isMinifyEnabled = false
+      isShrinkResources = false
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
