@@ -351,6 +351,104 @@ class TestUrlServiceHeuristics(unittest.IsolatedAsyncioTestCase):
             result = await url_service.analyze_url("https://suspicious-bank-kyc.xyz/login")
         self.assertEqual(result.action, UrlAction.BLOCK)
 
+    async def test_swayam_and_cybercrime_and_established_sites_allowed_without_whitelist(self) -> None:
+        legitimate = [
+            "https://www.swayam.gov.in",
+            "https://swayam.gov.in/",
+            "https://www.cybercrime.gov.in",
+            "https://cybercrime.gov.in/",
+            "https://www.google.com",
+            "https://en.wikipedia.org/wiki/Cybersecurity",
+        ]
+        for url in legitimate:
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertEqual(res.action, UrlAction.ALLOW)
+                self.assertEqual(res.risk_level, RiskLevel.LOW)
+                self.assertEqual(res.risk_score, 0)
+                self.assertEqual(res.confirmed_threats, [])
+                self.assertEqual(res.suspicious_characteristics, [])
+
+    async def test_unfamiliar_tld_or_single_login_word_alone_not_flagged_as_phishing(self) -> None:
+        tld_only = await url_service.analyze_url("https://example.shop/about")
+        self.assertEqual(tld_only.action, UrlAction.ALLOW)
+        self.assertEqual(tld_only.risk_level, RiskLevel.LOW)
+        self.assertLess(tld_only.risk_score, 25)
+        self.assertEqual(tld_only.confirmed_threats, [])
+        self.assertEqual(tld_only.suspicious_characteristics, [])
+        self.assertTrue(len(tld_only.informational_observations) == 1)
+
+        login_only = await url_service.analyze_url("https://example.com/login")
+        self.assertEqual(login_only.action, UrlAction.ALLOW)
+        self.assertLess(login_only.risk_score, 25)
+        self.assertEqual(login_only.suspicious_characteristics, [])
+        self.assertTrue(len(login_only.informational_observations) == 1)
+
+        urgency_only = await url_service.analyze_url("https://example.com/urgent-notice")
+        self.assertEqual(urgency_only.action, UrlAction.ALLOW)
+        self.assertEqual(urgency_only.risk_score, 0)
+
+    async def test_fake_gov_and_bank_impersonation_and_credential_harvesting_blocked(self) -> None:
+        cases = [
+            "https://fake-incometax-refund.xyz/login",
+            "https://sbi-kyc-update.xyz/login",
+            "https://paypal-security-verify.com/login",
+            "http://uidai-aadhaar-update.top/verify",
+        ]
+        for url in cases:
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertEqual(res.action, UrlAction.BLOCK)
+                self.assertGreaterEqual(res.risk_score, 60)
+                self.assertTrue(len(res.suspicious_characteristics) >= 1)
+                self.assertIn("could not be verified", res.explanation.lower())
+
+    async def test_gemini_near_duplicate_indicators_are_deduplicated(self) -> None:
+        def handler(req: httpx.Request) -> httpx.Response:
+            return _mock_gemini_response(
+                {
+                    "risk_level": "medium",
+                    "risk_score": 30,
+                    "suspicious_indicators": [
+                        "Shortened URL hides final destination",
+                        "Destination domain cannot be confirmed statically",
+                    ],
+                    "explanation": "Detected a shortened URL whose final target is hidden. Verify before opening.",
+                    "recommended_actions": ["Check official website directly."],
+                }
+            )
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            with patch.dict(os.environ, _GEMINI_ENV):
+                res = await url_service.analyze_url(
+                    "https://bit.ly/dedupe-test",
+                    include_ai=True,
+                    http_client=client,
+                )
+
+        self.assertEqual(res.analysis_provider, AnalysisProvider.GEMINI)
+        shortened_hits = [i for i in res.suspicious_indicators if "shortened" in i.lower()]
+        self.assertEqual(len(shortened_hits), 1)
+        self.assertTrue(any("cannot be confirmed" in i.lower() for i in res.suspicious_indicators))
+
+    async def test_unknown_domain_is_honest_about_static_limits(self) -> None:
+        res = await url_service.analyze_url("https://some-unknown-org.example/info")
+        self.assertEqual(res.action, UrlAction.ALLOW)
+        self.assertEqual(res.risk_score, 0)
+        self.assertIn("does not verify who operates", res.explanation.lower())
+
+    async def test_single_weak_signal_never_scores_100(self) -> None:
+        for url in (
+            "https://example.online/about",
+            "https://example.com/login",
+            "https://bit.ly/test",
+            "https://example.com/app.apk",
+        ):
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertLess(res.risk_score, 100)
+
 
 class TestUrlScanEndpoint(unittest.TestCase):
     """Endpoint tests for POST /api/v1/analyze/url."""

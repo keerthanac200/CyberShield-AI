@@ -123,8 +123,8 @@ _RULES: tuple[_Rule, ...] = (
         indicator="Requests sensitive banking or card details",
         weight=30,
         pattern=re.compile(
-            r"\b(?:card number|bank account|account number|ifsc|credit card|debit card|net ?banking)\b[^.!?\n]{0,30}\b(?:details|number|verify|update|share|confirm|submit)\b"
-            r"|\b(?:share|send|enter|submit|verify|update)\b[^.!?\n]{0,25}\b(?:card details|card number|bank details|banking details|account number|ifsc|upi id|cvv)\b",
+            r"\b(?:card number|bank account|account number|ifsc|credit card|debit card|net ?banking)\b[^.!?\n,;]{0,25}\b(?:details|number|verify|update|share|confirm|submit)\b"
+            r"|\b(?:share|send|enter|submit|verify|update)\b[^.!?\n,;]{0,25}\b(?:card details|card number|bank details|banking details|account number|ifsc|upi id|cvv)\b",
             re.IGNORECASE,
         ),
         recommendation="Never share bank account, card, or UPI credentials through unverified messages.",
@@ -166,7 +166,9 @@ _RULES: tuple[_Rule, ...] = (
         indicator="Prize, lottery, or unrealistic reward claim",
         weight=25,
         pattern=re.compile(
-            r"\b(?:congratulations|you have won|winner|lottery|lucky draw|jackpot|claim your prize|free gift|cash prize)\b",
+            r"\b(?:you have won|lottery|lucky draw|jackpot|claim your prize|free gift|cash prize)\b"
+            r"|\bcongratulations\b[^.!?\n]{0,40}\b(?:won|winner|prize|lottery|lucky draw|jackpot|cash|rs\.?|inr|₹|voucher|gift|selected|claim|lakh|crore)\b"
+            r"|\bwinner\b[^.!?\n]{0,30}\b(?:prize|lottery|draw|cash|gift|claim|selected|reward)\b",
             re.IGNORECASE,
         ),
         recommendation="Be skeptical of unexpected prize or lottery wins; never pay to claim a reward.",
@@ -312,13 +314,36 @@ def analyze_with_rules(
     score = max(_MIN_RISK_SCORE, min(_MAX_RISK_SCORE, total_score))
     risk_level = score_to_risk_level(score)
 
+    # Categorize matched indicators honestly without labelling heuristics as confirmed fraud.
+    confirmed_threats: list[str] = []
+    suspicious_characteristics: list[str] = []
+    informational_observations: list[str] = []
+    strong_cats = matched_categories - {"generic_https_link", CAT_URGENCY}
+    for ind in matched_indicators:
+        if ind == "Contains a generic web link (not proof of a scam by itself)":
+            informational_observations.append(ind)
+        elif ind == _URGENCY_INDICATOR and not strong_cats:
+            informational_observations.append(
+                "Contains urgency or deadline language (not proof of a scam by itself)."
+            )
+        else:
+            suspicious_characteristics.append(ind)
+
     if matched_indicators:
         count = len(matched_indicators)
-        indicator_word = "indicator" if count == 1 else "indicators"
-        explanation = (
-            f"Rule-based analysis detected {count} potential scam {indicator_word} "
-            f"(score {score}/100, {risk_level.value} risk). Review the listed patterns carefully."
-        )
+        indicator_word = "pattern" if count == 1 else "patterns"
+        if not strong_cats:
+            explanation = (
+                f"Detected {count} informational {indicator_word} ({', '.join(matched_indicators).lower()}). "
+                "This alone does not confirm a scam, so verify the sender before taking action."
+            )
+        else:
+            explanation = (
+                f"Rule-based analysis detected {count} potential scam {indicator_word} "
+                f"(score {score}/100, {risk_level.value} risk). "
+                f"Signals found: {'; '.join(matched_indicators)}. "
+                "Avoid clicking links or sharing OTPs, passwords, or payment details until you verify independently."
+            )
     elif lang.primary == LanguageCode.UNKNOWN:
         explanation = (
             "Rule-based analysis could not recognise the language and did not detect known scam patterns. "
@@ -353,4 +378,7 @@ def analyze_with_rules(
         detected_language=lang.primary,
         is_romanized=lang.is_romanized,
         detected_languages=list(lang.detected_languages),
+        confirmed_threats=confirmed_threats,
+        suspicious_characteristics=suspicious_characteristics,
+        informational_observations=informational_observations,
     )

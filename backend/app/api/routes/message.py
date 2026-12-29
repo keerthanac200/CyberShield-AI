@@ -30,4 +30,7 @@ async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisRes
         detected_language=result.detected_language,
         is_romanized=result.is_romanized,
         detected_languages=result.detected_languages,
+        confirmed_threats=result.confirmed_threats,
+        suspicious_characteristics=result.suspicious_characteristics,
+        informational_observations=result.informational_observations,
     )

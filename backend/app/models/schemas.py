@@ -145,6 +145,18 @@ class ScamAnalysisResult(BaseModel):
         default_factory=list,
         description="All detected languages present in the message (useful for code-mixed text).",
     )
+    confirmed_threats: list[str] = Field(
+        default_factory=list,
+        description="High-confidence malicious indicators directly observed in the input.",
+    )
+    suspicious_characteristics: list[str] = Field(
+        default_factory=list,
+        description="Risk patterns that warrant caution or independent verification.",
+    )
+    informational_observations: list[str] = Field(
+        default_factory=list,
+        description="Benign or weak observations that are not proof of a scam by themselves.",
+    )
 
 
 class MessageAnalysisResponse(BaseModel):
@@ -166,6 +178,9 @@ class MessageAnalysisResponse(BaseModel):
     detected_language: LanguageCode | None = None
     is_romanized: bool = False
     detected_languages: list[LanguageCode] = Field(default_factory=list)
+    confirmed_threats: list[str] = Field(default_factory=list)
+    suspicious_characteristics: list[str] = Field(default_factory=list)
+    informational_observations: list[str] = Field(default_factory=list)
 
 
 class ScreenshotAnalysisResponse(BaseModel):
@@ -202,6 +217,9 @@ class ScreenshotAnalysisResponse(BaseModel):
     detected_language: LanguageCode | None = None
     is_romanized: bool = False
     detected_languages: list[LanguageCode] = Field(default_factory=list)
+    confirmed_threats: list[str] = Field(default_factory=list)
+    suspicious_characteristics: list[str] = Field(default_factory=list)
+    informational_observations: list[str] = Field(default_factory=list)
 
 
 class EmergencyAssistanceResponse(BaseModel):
@@ -318,6 +336,9 @@ class UrlAnalysisResponse(BaseModel):
     is_fallback: bool = False
     cached: bool = False
     disclaimer: str
+    confirmed_threats: list[str] = Field(default_factory=list)
+    suspicious_characteristics: list[str] = Field(default_factory=list)
+    informational_observations: list[str] = Field(default_factory=list)
 
 
 class IncidentHelpResponse(BaseModel):

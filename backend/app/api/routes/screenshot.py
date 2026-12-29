@@ -102,4 +102,7 @@ async def analyze_screenshot(
         detected_language=analysis.detected_language,
         is_romanized=analysis.is_romanized,
         detected_languages=analysis.detected_languages,
+        confirmed_threats=analysis.confirmed_threats,
+        suspicious_characteristics=analysis.suspicious_characteristics,
+        informational_observations=analysis.informational_observations,
     )

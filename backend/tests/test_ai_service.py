@@ -57,6 +57,25 @@ class TestRuleEngine(unittest.TestCase):
         self.assertEqual(result.suspicious_indicators, [])
         self.assertIn("does not guarantee", result.explanation.lower())
 
+    def test_benign_congratulations_and_urgency_not_overflagged(self) -> None:
+        hackathon = analyze_with_rules("Congratulations on winning the college hackathon!")
+        self.assertEqual(hackathon.risk_score, 0)
+        self.assertEqual(hackathon.risk_level, RiskLevel.LOW)
+        self.assertEqual(hackathon.suspicious_indicators, [])
+
+        deadline = analyze_with_rules("Urgent: Your assignment deadline is tomorrow at 5 PM.")
+        self.assertLess(deadline.risk_score, 25)
+        self.assertEqual(deadline.risk_level, RiskLevel.LOW)
+        self.assertEqual(deadline.suspicious_characteristics, [])
+        self.assertTrue(len(deadline.informational_observations) == 1)
+
+        mixed_kn_en = analyze_with_rules("ನಿಮ್ಮ bank account block ಆಗಿದೆ, OTP share ಮಾಡಿ immediately")
+        self.assertGreaterEqual(mixed_kn_en.risk_score, 75)
+        self.assertFalse(
+            any("banking or card details" in i.lower() for i in mixed_kn_en.suspicious_indicators),
+            "Should not cross-clause match 'bank account ... , OTP share' as banking details request",
+        )
+
     def test_risk_score_boundaries(self) -> None:
         self.assertEqual(score_to_risk_level(-10), RiskLevel.LOW)
         self.assertEqual(score_to_risk_level(0), RiskLevel.LOW)

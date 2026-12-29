@@ -252,6 +252,9 @@ class _HeuristicResult:
     risk_level: RiskLevel
     risk_score: int
     indicators: list[str]
+    confirmed_threats: list[str]
+    suspicious_characteristics: list[str]
+    informational_observations: list[str]
     explanation: str
     recommendations: list[str]
     hard_block: bool
@@ -301,9 +304,46 @@ def clear_url_cache() -> None:
     _url_cache.clear()
 
 
+_INDICATOR_STOPWORDS = frozenset(
+    {
+        "a", "an", "the", "is", "are", "on", "in", "of", "to", "for", "and", "or",
+        "with", "that", "this", "by", "from", "its", "uses", "using", "contains",
+        "may", "can", "could", "be", "not", "it",
+    }
+)
+
+
 def _dedupe_add(target: list[str], item: str) -> None:
     if item not in target:
         target.append(item)
+
+
+def _normalized_indicator_tokens(text: str) -> set[str]:
+    return {
+        tok
+        for tok in _WORD_SPLIT_RE.split(text.lower())
+        if len(tok) > 1 and tok not in _INDICATOR_STOPWORDS
+    }
+
+
+def _dedupe_near_add(target: list[str], item: str) -> bool:
+    """Append item only when no existing indicator expresses the same point."""
+    cleaned = item.strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    item_tokens = _normalized_indicator_tokens(cleaned)
+    for existing in target:
+        if existing.strip().lower() == lowered:
+            return False
+        existing_tokens = _normalized_indicator_tokens(existing)
+        if item_tokens and existing_tokens:
+            overlap = len(item_tokens & existing_tokens)
+            union = len(item_tokens | existing_tokens)
+            if union > 0 and (overlap / union) >= 0.65:
+                return False
+    target.append(cleaned)
+    return True
 
 
 def _shannon_entropy(text: str) -> float:
@@ -558,23 +598,41 @@ def _score_to_action(score: int, risk_level: RiskLevel, *, hard_block: bool) -> 
 def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
     """Compute explainable deterministic risk score and browser action for parsed URL features."""
     indicators: list[str] = []
+    confirmed_threats: list[str] = []
+    suspicious_characteristics: list[str] = []
+    informational_observations: list[str] = []
     recommendations: list[str] = []
     matched_keywords: list[str] = []
     score = 0
     hard_block = False
 
+    def add_confirmed(item: str) -> None:
+        _dedupe_add(confirmed_threats, item)
+        _dedupe_add(indicators, item)
+
+    def add_suspicious(item: str) -> None:
+        _dedupe_add(suspicious_characteristics, item)
+        _dedupe_add(indicators, item)
+
+    def add_info(item: str) -> None:
+        _dedupe_add(informational_observations, item)
+        _dedupe_add(indicators, item)
+
     # 1. Scheme safety checks (WebView must only load http/https).
     if features.scheme in _BLOCKED_SCHEMES:
-        _dedupe_add(indicators, f"Uses blocked or unsafe URL scheme '{features.scheme}:'")
+        add_confirmed(f"Uses blocked or unsafe URL scheme '{features.scheme}:'")
         _dedupe_add(recommendations, "Do not open local, script, data, or intent links inside the browser.")
         return _HeuristicResult(
             action=UrlAction.BLOCK,
             risk_level=RiskLevel.CRITICAL,
             risk_score=95,
             indicators=indicators,
+            confirmed_threats=confirmed_threats,
+            suspicious_characteristics=suspicious_characteristics,
+            informational_observations=informational_observations,
             explanation=(
                 f"Blocked because the URL uses the '{features.scheme}:' scheme, which is not permitted "
-                "for safe web browsing in CyberShield AI."
+                "for safe web browsing in CyberShield AI. Do not attempt to open this link."
             ),
             recommendations=recommendations,
             hard_block=True,
@@ -582,16 +640,19 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
         )
 
     if features.scheme in _EXTERNAL_APP_SCHEMES:
-        _dedupe_add(indicators, f"Attempts to invoke an external app or payment handler ('{features.scheme}:')")
+        add_info(f"Attempts to invoke an external app or payment handler ('{features.scheme}:')")
         _dedupe_add(recommendations, "Verify the recipient and purpose carefully before launching an external app or payment link.")
         return _HeuristicResult(
             action=UrlAction.WARN,
             risk_level=RiskLevel.MEDIUM,
             risk_score=45,
             indicators=indicators,
+            confirmed_threats=confirmed_threats,
+            suspicious_characteristics=suspicious_characteristics,
+            informational_observations=informational_observations,
             explanation=(
                 f"This link uses the '{features.scheme}:' scheme to open an external app rather than a web page. "
-                "Proceed only if you trust the sender."
+                "Because CyberShield cannot verify the target app action, proceed only if you trust the sender."
             ),
             recommendations=recommendations,
             hard_block=False,
@@ -599,14 +660,20 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
         )
 
     if features.scheme not in _ALLOWED_SCHEMES:
-        _dedupe_add(indicators, "Uses an unrecognized or non-standard URL scheme")
+        add_suspicious("Uses an unrecognized or non-standard URL scheme")
         _dedupe_add(recommendations, "Only open trusted http:// or https:// web addresses.")
         return _HeuristicResult(
             action=UrlAction.BLOCK,
             risk_level=RiskLevel.HIGH,
             risk_score=70,
             indicators=indicators,
-            explanation="Blocked because the URL uses an unrecognized scheme that cannot be verified as a web page.",
+            confirmed_threats=confirmed_threats,
+            suspicious_characteristics=suspicious_characteristics,
+            informational_observations=informational_observations,
+            explanation=(
+                "Blocked because the URL uses an unrecognized scheme that cannot be safely opened as a web page. "
+                "Only open verified http:// or https:// links."
+            ),
             recommendations=recommendations,
             hard_block=True,
             matched_keywords=(),
@@ -614,14 +681,20 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
 
     # 2. Structural host validity.
     if not features.is_valid_host:
-        _dedupe_add(indicators, "Malformed URL or invalid hostname/port")
+        add_suspicious("Malformed URL or invalid hostname/port")
         _dedupe_add(recommendations, "Check the web address for typos or obfuscation before opening it.")
         return _HeuristicResult(
             action=UrlAction.BLOCK,
             risk_level=RiskLevel.HIGH,
             risk_score=70,
             indicators=indicators,
-            explanation="Blocked because the URL hostname or port could not be parsed safely.",
+            confirmed_threats=confirmed_threats,
+            suspicious_characteristics=suspicious_characteristics,
+            informational_observations=informational_observations,
+            explanation=(
+                "Blocked because the URL hostname or port could not be parsed safely. "
+                "Verify the exact address from an official source before retrying."
+            ),
             recommendations=recommendations,
             hard_block=True,
             matched_keywords=(),
@@ -633,7 +706,7 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
     # 3. Userinfo / '@' spoofing.
     if features.has_userinfo:
         score += 45
-        _dedupe_add(indicators, "Contains embedded credentials or '@' spoofing before the real host")
+        add_confirmed("Contains embedded credentials or '@' spoofing before the real host")
         _dedupe_add(recommendations, "Do not trust text before '@'; attackers use it to hide the real destination domain.")
 
     # 4. Raw or obfuscated IP address hosts.
@@ -641,44 +714,44 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
     if ip_obj is not None:
         if is_obfuscated_ip:
             score += 45
-            _dedupe_add(indicators, "Uses an obfuscated (decimal, octal, or hexadecimal) IP address instead of a domain")
+            add_confirmed("Uses an obfuscated (decimal, octal, or hexadecimal) IP address instead of a domain")
         else:
             score += 35
-            _dedupe_add(indicators, "Uses a raw IP address instead of a registered domain name")
+            add_suspicious("Uses a raw IP address instead of a registered domain name")
         if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
             score += 20
-            _dedupe_add(indicators, "Points to a private, loopback, or local network IP address")
+            add_suspicious("Points to a private, loopback, or local network IP address")
         _dedupe_add(recommendations, "Legitimate banks and public services rarely ask you to sign in via an IP address.")
 
     # 5. IDN / punycode & mixed-script homograph checks.
     if features.has_non_ascii_host or any(label.startswith("xn--") for label in host.split(".")):
         score += 25
-        _dedupe_add(indicators, "Uses internationalized (IDN/punycode) characters that may imitate a trusted domain")
+        add_suspicious("Uses internationalized (IDN/punycode) characters that may imitate a trusted domain")
         _dedupe_add(recommendations, "Inspect the domain carefully for lookalike characters before entering any information.")
     if _detect_mixed_scripts(features.raw_host):
         score += 35
-        _dedupe_add(indicators, "Mixes multiple character scripts in the hostname (possible homograph attack)")
+        add_confirmed("Mixes multiple character scripts in the hostname (possible homograph attack)")
 
     # 6. Shortened URLs (reusing rule_engine.SHORT_URL_DOMAINS).
     is_shortener = any(_host_matches_suffix(host, domain) for domain in _SHORT_URL_SET)
     if is_shortener:
         score += 25
-        _dedupe_add(indicators, "Uses a shortened URL that hides the final destination")
+        add_suspicious("Uses a shortened URL that hides the final destination")
         _dedupe_add(recommendations, "Avoid opening shortened links from unknown messages; verify the official website directly.")
 
-    # 7. Suspicious TLDs (reusing rule_engine.SUSPICIOUS_TLDS).
+    # 7. Unfamiliar / frequently abused TLDs (reusing rule_engine.SUSPICIOUS_TLDS).
+    # Lower standalone weight (15) so an unfamiliar TLD alone is informational, not phishing.
     tld = host.rsplit(".", 1)[-1] if "." in host and ip_obj is None else ""
     has_suspicious_tld = tld in _SUSPICIOUS_TLD_SET
     if has_suspicious_tld:
-        score += 25
-        _dedupe_add(indicators, f"Uses a high-risk or frequently abused top-level domain (.{tld})")
+        score += 15
         _dedupe_add(recommendations, "Confirm the official domain extension of the organization before proceeding.")
 
-    # 8. Subdomain depth and brand impersonation.
+    # 8. Subdomain depth and unverified brand resemblance.
     registrable, subdomains = _extract_registrable_domain(host) if ip_obj is None else (host, [])
     if len(subdomains) >= 3:
         score += 15
-        _dedupe_add(indicators, "Contains an unusually high number of subdomains")
+        add_suspicious("Contains an unusually high number of subdomains")
 
     host_tokens = {tok for tok in _WORD_SPLIT_RE.split(host) if tok}
     impersonated_brand: str | None = None
@@ -692,7 +765,10 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
 
     if impersonated_brand is not None:
         score += 30
-        _dedupe_add(indicators, f"References a known brand ('{impersonated_brand}') on a non-official domain")
+        add_suspicious(
+            f"The domain name resembles the official '{impersonated_brand}' service, "
+            "but its association with the official organisation could not be verified"
+        )
         _dedupe_add(recommendations, "Navigate manually to the official website or app instead of trusting this lookalike domain.")
         if has_suspicious_tld:
             score += 10
@@ -701,10 +777,10 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
     if features.port is not None:
         if (features.scheme == "https" and features.port == 80) or (features.scheme == "http" and features.port == 443):
             score += 15
-            _dedupe_add(indicators, f"Uses a mismatched port ({features.port}) for {features.scheme.upper()}")
+            add_suspicious(f"Uses a mismatched port ({features.port}) for {features.scheme.upper()}")
         elif features.port not in {80, 443}:
             score += 15
-            _dedupe_add(indicators, f"Uses a non-standard network port (:{features.port})")
+            add_suspicious(f"Uses a non-standard network port (:{features.port})")
 
     # 10. Path & host phishing/scam keywords.
     combined_words = {tok for tok in _WORD_SPLIT_RE.split(path_lower) if tok} | host_tokens
@@ -719,49 +795,62 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
 
     # 11. Unencrypted HTTP scheme.
     if features.scheme == "http":
-        score += 25 if has_credential_keyword else 15
-        _dedupe_add(indicators, "Uses unencrypted HTTP instead of HTTPS")
+        if has_credential_keyword:
+            score += 25
+            add_suspicious("Uses unencrypted HTTP on a login or verification-related URL")
+        else:
+            score += 15
+            add_info("Uses unencrypted HTTP instead of HTTPS (content can be intercepted on open networks)")
         _dedupe_add(recommendations, "Avoid entering passwords, OTPs, personal data, or payment details on HTTP sites.")
 
+    has_strong_host_signal = bool(
+        has_suspicious_tld or impersonated_brand or ip_obj is not None or features.scheme == "http"
+    )
     if len(matched_keywords) >= 2:
         score += 18
-        _dedupe_add(indicators, "Contains multiple sensitive account, payment, or urgency-related terms in the URL")
+        kw_sample = ", ".join(matched_keywords[:4])
+        add_suspicious(f"Contains multiple account, verification, or lure terms in the URL ({kw_sample})")
     elif len(matched_keywords) == 1:
         score += 10
-        if has_suspicious_tld or impersonated_brand or ip_obj is not None or features.scheme == "http":
-            _dedupe_add(indicators, "Contains account, verification, or payment-related keywords on a suspicious host")
+        kw_only = matched_keywords[0]
+        if has_strong_host_signal:
+            add_suspicious(f"Contains a sensitive term ('{kw_only}') on an unverified or higher-risk host")
+        else:
+            add_info(
+                f"Contains a single login or account-related term ('{kw_only}') — not suspicious by itself"
+            )
 
     # 12. Risky file download extensions.
     if path_lower.endswith(_HIGH_RISK_EXTENSIONS) or features.has_risky_query_ext:
         score += 40
-        _dedupe_add(indicators, "Links directly to an executable or installable file (e.g., APK or script)")
+        add_suspicious("Links directly to an executable or installable file (e.g., APK or script)")
         _dedupe_add(recommendations, "Never download or install APK files or executables from unverified web links.")
     elif path_lower.endswith(_ARCHIVE_EXTENSIONS):
         score += 15
-        _dedupe_add(indicators, "Links directly to a compressed archive file")
+        add_info("Links directly to a compressed archive file")
 
     # 13. Query-level risks (without exposing values).
     if features.has_suspicious_query_scheme:
         score += 45
         hard_block = True
-        _dedupe_add(indicators, "Contains a dangerous script/local scheme embedded inside a query parameter")
+        add_confirmed("Contains a dangerous script/local scheme embedded inside a query parameter")
     if features.has_open_redirect_param:
         score += 18
-        _dedupe_add(indicators, "Contains a redirect parameter pointing to another external URL")
+        add_suspicious("Contains a redirect parameter pointing to another external URL")
     if features.has_double_encoding_in_query or _DOUBLE_ENCODING_RE.search(features.path):
         score += 12
-        _dedupe_add(indicators, "Uses double URL encoding that can obscure the real destination")
+        add_suspicious("Uses double URL encoding that can obscure the real destination")
 
     # 14. Length, hyphenation, and entropy heuristics.
     if features.raw_length > 500:
         score += 15
-        _dedupe_add(indicators, "Unusually long URL that may hide malicious parameters")
+        add_suspicious("Unusually long URL that may hide malicious parameters")
     elif features.raw_length > 200:
         score += 8
 
     if host.count("-") >= 3:
         score += 12
-        _dedupe_add(indicators, "Hostname contains an unusual number of hyphens")
+        add_suspicious("Hostname contains an unusual number of hyphens")
 
     primary_label = registrable.split(".", 1)[0] if ip_obj is None and registrable else ""
     if len(primary_label) >= 14 and _shannon_entropy(primary_label) >= 3.8:
@@ -769,30 +858,61 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
         vowel_count = sum(ch in "aeiou" for ch in primary_label)
         if digit_count >= 3 or vowel_count == 0:
             score += 12
-            _dedupe_add(indicators, "Hostname appears randomly generated or heavily obfuscated")
+            add_suspicious("Hostname appears randomly generated or heavily obfuscated")
 
-    # Escalate clearly combined phishing patterns.
+    # Classify unfamiliar TLD accurately based on whether other signals are also present.
+    if has_suspicious_tld:
+        other_signals = bool(confirmed_threats or suspicious_characteristics or len(matched_keywords) >= 1)
+        tld_msg = (
+            f"Uses a frequently abused domain extension (.{tld}) alongside other risk signals"
+            if other_signals
+            else f"Uses a less common or frequently abused domain extension (.{tld}) — not unsafe by itself"
+        )
+        if other_signals:
+            add_suspicious(tld_msg)
+        else:
+            add_info(tld_msg)
+
+    # Escalate clearly combined phishing patterns (without redundant generic indicator overlap).
     if impersonated_brand is not None and (has_credential_keyword or features.has_userinfo or features.scheme == "http"):
         score += 15
     if has_suspicious_tld and len(matched_keywords) >= 2:
-        score += 20
-        _dedupe_add(indicators, "Combines a high-risk top-level domain with multiple credential or verification terms")
+        score += 30
 
     clamped_score = max(0, min(_MAX_SCORE, score))
     risk_level = score_to_risk_level(clamped_score)
     action = _score_to_action(clamped_score, risk_level, hard_block=hard_block)
 
-    if indicators:
-        count = len(indicators)
-        word = "indicator" if count == 1 else "indicators"
+    primary_evidence = confirmed_threats + suspicious_characteristics
+    if primary_evidence:
+        evidence_summary = "; ".join(primary_evidence[:3])
+        if action == UrlAction.BLOCK:
+            explanation = (
+                f"Detected: {evidence_summary}. "
+                f"These combined signals indicate elevated phishing or security risk "
+                f"(score {clamped_score}/100, {risk_level.value} risk). "
+                "Do not open this link or enter passwords, OTPs, or payment details."
+            )
+        else:
+            explanation = (
+                f"Detected: {evidence_summary}. "
+                f"The website's identity has not been verified (score {clamped_score}/100, {risk_level.value} risk). "
+                "Avoid entering passwords or OTPs until you independently confirm the official website."
+            )
+    elif informational_observations:
+        info_summary = "; ".join(informational_observations[:2])
         explanation = (
-            f"Static URL analysis found {count} potential risk {word} "
-            f"(score {clamped_score}/100, {risk_level.value} risk, recommended action: {action.value})."
+            f"No confirmed phishing indicators were found. Informational observation: {info_summary}. "
+            "Static analysis does not verify who operates the website, so confirm the address before signing in."
+        )
+        _dedupe_add(
+            recommendations,
+            "Confirm the domain name in the address bar before entering passwords, OTPs, or payment details.",
         )
     else:
         explanation = (
-            "Static URL analysis did not detect common phishing or obfuscation patterns in this link. "
-            "No indicators found does not guarantee the website is safe."
+            "No known phishing, spoofing, or obfuscation patterns were detected in the URL structure. "
+            "Static analysis does not verify who operates the website, so confirm the domain name before entering passwords, OTPs, or payment details."
         )
         _dedupe_add(
             recommendations,
@@ -815,6 +935,9 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
         risk_level=risk_level,
         risk_score=clamped_score,
         indicators=indicators,
+        confirmed_threats=confirmed_threats,
+        suspicious_characteristics=suspicious_characteristics,
+        informational_observations=informational_observations,
         explanation=explanation,
         recommendations=recommendations,
         hard_block=hard_block,
@@ -903,6 +1026,9 @@ async def analyze_url(
     is_fallback = False
     final_score = heuristic.risk_score
     final_indicators = list(heuristic.indicators)
+    final_confirmed = list(heuristic.confirmed_threats)
+    final_suspicious = list(heuristic.suspicious_characteristics)
+    final_info = list(heuristic.informational_observations)
     final_explanation = heuristic.explanation
     final_recommendations = list(heuristic.recommendations)
 
@@ -930,14 +1056,17 @@ async def analyze_url(
                 # AI may escalate or enrich explanation, never weaken local deterministic risk.
                 final_score = max(heuristic.risk_score, ai_result.risk_score)
                 for item in ai_result.suspicious_indicators:
-                    _dedupe_add(final_indicators, item)
+                    if _dedupe_near_add(final_indicators, item):
+                        _dedupe_near_add(final_suspicious, item)
                 for rec in ai_result.recommended_actions:
                     _dedupe_add(final_recommendations, rec)
                 final_explanation = ai_result.explanation
 
     final_risk_level = score_to_risk_level(final_score)
     final_action = _score_to_action(final_score, final_risk_level, hard_block=heuristic.hard_block)
-    if heuristic.action == UrlAction.WARN and final_action == UrlAction.ALLOW:
+    if heuristic.action == UrlAction.BLOCK:
+        final_action = UrlAction.BLOCK
+    elif heuristic.action == UrlAction.WARN and final_action == UrlAction.ALLOW:
         final_action = UrlAction.WARN
 
     response = UrlAnalysisResponse(
@@ -956,6 +1085,9 @@ async def analyze_url(
         is_fallback=is_fallback,
         cached=False,
         disclaimer=URL_UNCERTAINTY_DISCLAIMER,
+        confirmed_threats=final_confirmed,
+        suspicious_characteristics=final_suspicious,
+        informational_observations=final_info,
     )
 
     # Do not cache temporary rule-based fallback verdicts under the hybrid slot
