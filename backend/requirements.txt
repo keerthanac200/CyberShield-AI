@@ -10,6 +10,11 @@ httpx==0.29.0
 python-dotenv==1.2.4
 python-multipart==0.0.37
 
+# Persistent Report Storage (Neon PostgreSQL, binary wheels for Python 3.14)
+psycopg==3.3.11
+psycopg-binary==3.3.11
+tzdata==2026.6
+
 # Image Processing & OCR (ONNX Runtime CPU, bundled PP-OCRv6 models)
 pillow==13.0.0
 rapidocr==3.10.1

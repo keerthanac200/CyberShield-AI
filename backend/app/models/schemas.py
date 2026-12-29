@@ -1,5 +1,6 @@
 """Pydantic request and response schemas for CyberShield AI API v1."""
 
+from datetime import datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field, field_validator
@@ -183,6 +184,10 @@ class MessageAnalysisResponse(BaseModel):
     confirmed_threats: list[str] = Field(default_factory=list)
     suspicious_characteristics: list[str] = Field(default_factory=list)
     informational_observations: list[str] = Field(default_factory=list)
+    report_id: str | None = Field(
+        default=None,
+        description="UUID of the saved report when X-Client-Id is supplied and persistence succeeds.",
+    )
 
 
 class ScreenshotAnalysisResponse(BaseModel):
@@ -222,6 +227,10 @@ class ScreenshotAnalysisResponse(BaseModel):
     confirmed_threats: list[str] = Field(default_factory=list)
     suspicious_characteristics: list[str] = Field(default_factory=list)
     informational_observations: list[str] = Field(default_factory=list)
+    report_id: str | None = Field(
+        default=None,
+        description="UUID of the saved report when X-Client-Id is supplied and persistence succeeds.",
+    )
 
 
 class EmergencyAssistanceResponse(BaseModel):
@@ -341,6 +350,10 @@ class UrlAnalysisResponse(BaseModel):
     confirmed_threats: list[str] = Field(default_factory=list)
     suspicious_characteristics: list[str] = Field(default_factory=list)
     informational_observations: list[str] = Field(default_factory=list)
+    report_id: str | None = Field(
+        default=None,
+        description="UUID of the saved report when X-Client-Id is supplied and persistence succeeds.",
+    )
 
 
 class IncidentHelpResponse(BaseModel):
@@ -449,3 +462,74 @@ class ChatResponse(BaseModel):
     analysis_provider: AnalysisProvider
     is_fallback: bool = False
     disclaimer: str
+
+
+class AnalysisType(str, Enum):
+    """Supported persisted analysis report types."""
+
+    MESSAGE = "message"
+    SCREENSHOT = "screenshot"
+    URL = "url"
+
+
+class ReportSummaryItem(BaseModel):
+    """Compact saved-report item returned by list endpoints."""
+
+    id: str
+    analysis_type: AnalysisType
+    created_at: datetime
+    risk_level: RiskLevel | None = None
+    risk_score: int | None = Field(default=None, ge=0, le=100)
+    url_action: UrlAction | None = None
+    target_summary: str
+    detected_language: LanguageCode | None = None
+    analysis_provider: AnalysisProvider | None = None
+    is_fallback: bool = False
+
+
+class ReportDetailResponse(ReportSummaryItem):
+    """Full redacted details for a single saved analysis report."""
+
+    success: bool = True
+    normalized_host: str | None = None
+    scheme: str | None = None
+    has_query_params: bool = False
+    filename: str | None = None
+    content_type: str | None = None
+    file_size_bytes: int | None = None
+    is_romanized: bool = False
+    detected_languages: list[LanguageCode] = Field(default_factory=list)
+    explanation: str
+    suspicious_indicators: list[str] = Field(default_factory=list)
+    confirmed_threats: list[str] = Field(default_factory=list)
+    suspicious_characteristics: list[str] = Field(default_factory=list)
+    informational_observations: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    disclaimer: str
+
+
+class ReportListResponse(BaseModel):
+    """Paginated list of saved analysis reports scoped to a client UUID."""
+
+    success: bool = True
+    items: list[ReportSummaryItem]
+    total: int = Field(..., ge=0)
+    page: int = Field(..., ge=1)
+    page_size: int = Field(..., ge=1)
+    total_pages: int = Field(..., ge=0)
+
+
+class ReportSummaryResponse(BaseModel):
+    """Aggregate report counts for the Reports dashboard."""
+
+    success: bool = True
+    total_reports: int = Field(..., ge=0)
+    by_type: dict[str, int]
+    by_risk_level: dict[str, int]
+
+
+class ReportDeleteResponse(BaseModel):
+    """Confirmation payload after deleting a saved report."""
+
+    success: bool = True
+    deleted_id: str

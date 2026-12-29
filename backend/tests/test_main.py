@@ -40,6 +40,7 @@ class TestBaseApp(unittest.TestCase):
                 "version": APP_VERSION,
                 "ai_provider_configured": False,
                 "ocr_initialized": False,
+                "database_configured": False,
             },
         )
 
@@ -72,6 +73,9 @@ class TestBaseApp(unittest.TestCase):
                 "/api/v1/chat",
                 "/api/v1/emergency/{category}",
                 "/api/v1/incident/what-if-clicked",
+                "/api/v1/reports",
+                "/api/v1/reports/summary",
+                "/api/v1/reports/{report_id}",
             },
         )
 

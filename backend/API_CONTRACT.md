@@ -18,8 +18,8 @@ Configured in `backend/app/main.py` via `ALLOWED_ORIGINS`:
   - `http://localhost:5173`
   - `http://127.0.0.1:3000`
   - `http://127.0.0.1:5173`
-- **Allowed methods:** `GET`, `POST`, `OPTIONS`
-- **Allowed headers:** `Content-Type`, `Accept`
+- **Allowed methods:** `GET`, `POST`, `DELETE`, `OPTIONS`
+- **Allowed headers:** `Content-Type`, `Accept`, `X-Client-Id`
 - **Allow credentials:** `false`
 
 ---
@@ -539,6 +539,65 @@ Host: 127.0.0.1:8000
 - `analysis_provider` (`AnalysisProvider`: `"gemini"` or `"rule_based"`)
 - `is_fallback` (`boolean`) — `true` when rule-based fallback handled the reply
 - `disclaimer` (`string`)
+
+---
+
+## 9. Persistent Analysis Reports API (`X-Client-Id` Scoped)
+
+Backed by **Neon PostgreSQL** (`DATABASE_URL` with `sslmode=require`, via `psycopg[binary]==3.3.11`). Local SQLite is intentionally **not** used in production because Render's filesystem is ephemeral.
+
+### Client Isolation (`X-Client-Id`)
+- Clients (React web app and Android browser) generate and persist a unique **UUIDv4** per installation and send it in the `X-Client-Id` header.
+- **Auto-save on analysis endpoints** (`POST /api/v1/analyze/message`, `/screenshot`, `/url`):
+  - When a valid UUID `X-Client-Id` header is provided, the **redacted** result is automatically saved and `report_id` is returned.
+  - When `X-Client-Id` is omitted, analysis still works identically and returns `report_id: null` (backward compatible, no unscoped global storage).
+  - If `X-Client-Id` is present but not a valid UUID, returns `422`.
+  - Database errors are **non-fatal** to analysis endpoints (returns `200 OK` with `report_id: null`).
+- **On `/api/v1/reports*` endpoints:** `X-Client-Id` is **required** (`422` if missing or invalid). Every query and delete filters strictly by `client_scope = X-Client-Id`.
+
+### Privacy & Redaction
+- Never stores raw screenshot image bytes.
+- Never stores raw URL query parameter values, `;matrix` path parameters, fragments, or embedded `user:pass@` credentials.
+- Redacts OTPs, passwords, PINs, MPINs, CVVs, Aadhaar-like 12-digit numbers, PAN numbers, and 13–19 digit card/account numbers before storing `target_summary` (max 240 chars).
+
+### Endpoints
+
+| Method & Path | Purpose | Query Params / Errors |
+| :--- | :--- | :--- |
+| **`GET /api/v1/reports`** | Paginated list of saved reports | `analysis_type` (`message` \| `screenshot` \| `url`), `risk_level` (`low` \| `medium` \| `high` \| `critical`), `page` (default `1`), `page_size` (default `20`, max `100`) • Errors: `422`, `503` |
+| **`GET /api/v1/reports/summary`** | Aggregate counts by type and risk level | Optional `analysis_type` • Errors: `422`, `503` |
+| **`GET /api/v1/reports/{report_id}`** | Full redacted details of one report | `report_id` (UUID) • Errors: `404`, `422`, `503` |
+| **`DELETE /api/v1/reports/{report_id}`** | Delete one saved report | `report_id` (UUID) • Errors: `404`, `422`, `503` |
+
+### Example `GET /api/v1/reports?analysis_type=url&page=1&page_size=20`
+```http
+GET /api/v1/reports?analysis_type=url&page=1&page_size=20 HTTP/1.1
+X-Client-Id: 550e8400-e29b-41d4-a716-446655440000
+```
+
+```json
+{
+  "success": true,
+  "items": [
+    {
+      "id": "b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d",
+      "analysis_type": "url",
+      "created_at": "2026-12-29T15:30:00Z",
+      "risk_level": "critical",
+      "risk_score": 80,
+      "url_action": "block",
+      "target_summary": "https://icici-kyc-update.xyz/login?[REDACTED]",
+      "detected_language": null,
+      "analysis_provider": "rule_based",
+      "is_fallback": false
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 20,
+  "total_pages": 1
+}
+```
 
 ### Example Response (`200 OK`, rule-based fallback)
 ```json

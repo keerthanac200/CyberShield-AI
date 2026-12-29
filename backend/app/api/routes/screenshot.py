@@ -1,7 +1,8 @@
 """Screenshot-Based Scam Detection API route using EasyOCR + centralized AI service."""
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
+from app.api.routes.reports import optional_client_id
 from app.models.schemas import ScreenshotAnalysisResponse
 from app.services.ai_service import analyze_text
 from app.services.ocr_service import (
@@ -10,6 +11,7 @@ from app.services.ocr_service import (
     OCRProcessingError,
     extract_text_from_image,
 )
+from app.services.report_service import save_screenshot_report
 from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
 from app.utils.validators import validate_screenshot_upload
 
@@ -29,6 +31,7 @@ _NO_TEXT_DISCLAIMER = (
 )
 async def analyze_screenshot(
     file: UploadFile = File(..., description="Screenshot image (JPG, JPEG, or PNG)."),
+    client_id: str | None = Depends(optional_client_id),
 ) -> ScreenshotAnalysisResponse:
     """Validate an uploaded screenshot, extract text with EasyOCR, and analyze via AI service."""
     safe_name, content_type, image_bytes = await validate_screenshot_upload(file)
@@ -58,7 +61,7 @@ async def analyze_screenshot(
         image_bytes = b""
 
     if len(extracted_text.strip()) < _MIN_READABLE_TEXT_LENGTH:
-        return ScreenshotAnalysisResponse(
+        empty_response = ScreenshotAnalysisResponse(
             success=True,
             is_placeholder=False,
             filename=safe_name,
@@ -81,10 +84,15 @@ async def analyze_screenshot(
             is_fallback=False,
             disclaimer=_NO_TEXT_DISCLAIMER,
         )
+        empty_response.report_id = await save_screenshot_report(
+            client_scope=client_id,
+            response=empty_response,
+        )
+        return empty_response
 
     analysis = await analyze_text(extracted_text)
 
-    return ScreenshotAnalysisResponse(
+    response = ScreenshotAnalysisResponse(
         success=True,
         is_placeholder=False,
         filename=safe_name,
@@ -106,3 +114,8 @@ async def analyze_screenshot(
         suspicious_characteristics=analysis.suspicious_characteristics,
         informational_observations=analysis.informational_observations,
     )
+    response.report_id = await save_screenshot_report(
+        client_scope=client_id,
+        response=response,
+    )
+    return response

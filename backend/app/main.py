@@ -17,6 +17,7 @@ from app.services.ocr_service import (
     is_reader_initialized,
     warmup_ocr_reader,
 )
+from app.services.report_service import init_report_storage, is_database_configured
 from app.utils.security import get_allowed_origins
 
 load_dotenv()
@@ -32,6 +33,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     logger.info("CyberShield AI backend starting (version=%s).", APP_VERSION)
     if get_ocr_warmup_enabled():
         await asyncio.to_thread(warmup_ocr_reader)
+    await init_report_storage()
     yield
     logger.info("CyberShield AI backend shutting down cleanly.")
 
@@ -48,8 +50,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_origins(),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "X-Client-Id"],
 )
 
 app.include_router(api_v1_router)
@@ -90,4 +92,5 @@ def health_check() -> dict[str, str | bool]:
         "version": APP_VERSION,
         "ai_provider_configured": load_gemini_config() is not None,
         "ocr_initialized": is_reader_initialized(),
+        "database_configured": is_database_configured(),
     }

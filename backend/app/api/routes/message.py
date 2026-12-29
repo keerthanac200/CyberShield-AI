@@ -1,9 +1,11 @@
 """Scam Message Analyzer API route backed by the centralized AI service."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.api.routes.reports import optional_client_id
 from app.models.schemas import MessageAnalysisRequest, MessageAnalysisResponse
 from app.services.ai_service import analyze_text
+from app.services.report_service import save_message_report
 
 router = APIRouter(prefix="/analyze", tags=["Scam Message Analyzer"])
 
@@ -13,10 +15,13 @@ router = APIRouter(prefix="/analyze", tags=["Scam Message Analyzer"])
     response_model=MessageAnalysisResponse,
     summary="Analyze a suspicious text message",
 )
-async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisResponse:
+async def analyze_message(
+    payload: MessageAnalysisRequest,
+    client_id: str | None = Depends(optional_client_id),
+) -> MessageAnalysisResponse:
     """Analyze submitted message text using Gemini or rule-based fallback."""
     result = await analyze_text(payload.message, language_hint=payload.language_hint)
-    return MessageAnalysisResponse(
+    response = MessageAnalysisResponse(
         success=True,
         is_placeholder=False,
         risk_level=result.risk_level,
@@ -34,3 +39,9 @@ async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisRes
         suspicious_characteristics=result.suspicious_characteristics,
         informational_observations=result.informational_observations,
     )
+    response.report_id = await save_message_report(
+        client_scope=client_id,
+        raw_message=payload.message,
+        response=response,
+    )
+    return response
