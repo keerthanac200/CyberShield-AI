@@ -32,6 +32,7 @@ from app.services.gemini_service import (
     load_gemini_config,
 )
 from app.services.language_detector import detect_language, normalize_text_nfc
+from app.utils.redaction import redact_for_ai
 
 logger = logging.getLogger(__name__)
 
@@ -385,10 +386,15 @@ def _needs_emergency_guidance(text: str, topic: ChatTopic) -> bool:
     return topic in _EMERGENCY_TOPICS or bool(_EMERGENCY_PATTERN.search(text))
 
 
-def _format_history_text(history: list[ChatHistoryItem]) -> str:
+def _format_history_text(history: list[ChatHistoryItem], *, redact: bool = False) -> str:
     if not history:
         return ""
-    lines = [f"{item.role.value}: {normalize_text_nfc(item.content)}" for item in history]
+    lines = []
+    for item in history:
+        content = normalize_text_nfc(item.content)
+        if redact:
+            content = redact_for_ai(content)
+        lines.append(f"{item.role.value}: {content}")
     return "\n".join(lines)
 
 
@@ -503,10 +509,11 @@ async def answer_chat_question(
         )
         return resp
 
-    history_text = _format_history_text(history or [])
+    safe_message = redact_for_ai(normalized_message)
+    history_text = _format_history_text(history or [], redact=True)
     try:
         ai_result = await chat_with_gemini(
-            normalized_message,
+            safe_message,
             history_text=history_text,
             language_hint=language_hint or lang_info.primary,
             config=config,

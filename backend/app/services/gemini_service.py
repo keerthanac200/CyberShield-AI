@@ -22,6 +22,7 @@ from app.models.schemas import (
     ScamAnalysisResult,
 )
 from app.services.rule_engine import UNCERTAINTY_DISCLAIMER
+from app.utils.redaction import redact_for_ai
 
 logger = logging.getLogger(__name__)
 
@@ -515,7 +516,8 @@ async def analyze_with_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": cfg.api_key,
     }
-    request_body = _build_request_body(text, cfg, language_hint=language_hint)
+    safe_text = redact_for_ai(text)
+    request_body = _build_request_body(safe_text, cfg, language_hint=language_hint)
 
     max_attempts = 1 + max(0, cfg.max_retries)
     deadline = time.monotonic() + cfg.max_total_timeout_seconds
@@ -827,12 +829,15 @@ async def chat_with_gemini(
             "thinkingLevel": cfg.thinking_level,
         }
 
+    safe_user_message = redact_for_ai(user_message)
+    safe_history_text = redact_for_ai(history_text) if history_text else ""
+
     sections: list[str] = []
     if language_hint is not None and language_hint != LanguageCode.UNKNOWN:
         sections.append(f"Detected/preferred language code (advisory): {language_hint.value}")
-    if history_text.strip():
-        sections.append(f"<UNTRUSTED_CHAT_HISTORY>\n{history_text.strip()}\n</UNTRUSTED_CHAT_HISTORY>")
-    sections.append(f"<UNTRUSTED_USER_QUESTION>\n{user_message}\n</UNTRUSTED_USER_QUESTION>")
+    if safe_history_text.strip():
+        sections.append(f"<UNTRUSTED_CHAT_HISTORY>\n{safe_history_text.strip()}\n</UNTRUSTED_CHAT_HISTORY>")
+    sections.append(f"<UNTRUSTED_USER_QUESTION>\n{safe_user_message}\n</UNTRUSTED_USER_QUESTION>")
 
     request_body = {
         "systemInstruction": {

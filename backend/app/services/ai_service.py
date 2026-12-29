@@ -18,6 +18,7 @@ from app.services.gemini_service import (
 )
 from app.services.language_detector import detect_language
 from app.services.rule_engine import analyze_with_rules
+from app.utils.redaction import redact_for_ai
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +51,10 @@ async def analyze_text(
         logger.info("Gemini is not configured; using rule-based fallback.")
         return analyze_with_rules(text, is_fallback=True, language_info=lang_info)
 
+    safe_text_for_ai = redact_for_ai(text)
     try:
         result = await analyze_with_gemini(
-            text,
+            safe_text_for_ai,
             config=config,
             client=http_client,
             language_hint=language_hint or lang_info.primary,
