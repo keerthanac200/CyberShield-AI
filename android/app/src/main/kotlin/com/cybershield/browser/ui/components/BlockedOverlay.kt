@@ -43,8 +43,13 @@ fun BlockedOverlay(
     result: UrlScanResult,
     onGoBack: () -> Unit,
     onGoHome: () -> Unit,
+    onTryAlternateUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val isTlsError = result.analysisProvider == "local_tls_policy"
+    val hasStructuredEvidence = result.confirmedThreats.isNotEmpty() ||
+        result.suspiciousCharacteristics.isNotEmpty() ||
+        result.informationalObservations.isNotEmpty()
     val scrollState = rememberScrollState()
     LaunchedEffect(result) {
         scrollState.scrollTo(0)
@@ -79,7 +84,11 @@ fun BlockedOverlay(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = stringResource(R.string.blocked_title),
+                text = if (isTlsError) {
+                    stringResource(R.string.tls_error_title)
+                } else {
+                    stringResource(R.string.blocked_title)
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.error,
                 fontWeight = FontWeight.SemiBold,
@@ -94,10 +103,10 @@ fun BlockedOverlay(
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text(
-                        text = if (result.riskScore != null) {
-                            "Risk score: ${result.riskScore}/100"
-                        } else {
-                            "Blocked"
+                        text = when {
+                            result.riskScore != null -> "Risk score: ${result.riskScore}/100"
+                            isTlsError -> "TLS Error"
+                            else -> "Blocked"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onErrorContainer,
@@ -144,7 +153,87 @@ fun BlockedOverlay(
                 }
             }
 
-            if (result.suspiciousIndicators.isNotEmpty()) {
+            if (hasStructuredEvidence) {
+                if (result.confirmedThreats.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_confirmed_threats),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.confirmedThreats.forEach { indicator ->
+                                Text(
+                                    text = "• $indicator",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (result.suspiciousCharacteristics.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_suspicious_characteristics),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.suspiciousCharacteristics.forEach { indicator ->
+                                Text(
+                                    text = "• $indicator",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (result.informationalObservations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_informational_observations),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.informationalObservations.forEach { item ->
+                                Text(
+                                    text = "• $item",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (result.suspiciousIndicators.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Card(
                     colors = CardDefaults.cardColors(
@@ -230,6 +319,16 @@ fun BlockedOverlay(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(text = stringResource(R.string.action_go_back_safe))
+            }
+
+            result.alternateSafeUrl?.let { altUrl ->
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { onTryAlternateUrl(altUrl) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = stringResource(R.string.action_try_without_www))
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

@@ -146,7 +146,86 @@ fun WarningOverlay(
                 }
             }
 
-            if (result.suspiciousIndicators.isNotEmpty()) {
+            val hasStructured = result.confirmedThreats.isNotEmpty() ||
+                result.suspiciousCharacteristics.isNotEmpty() ||
+                result.informationalObservations.isNotEmpty()
+            if (hasStructured) {
+                if (result.confirmedThreats.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = WarningContainerColor),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_confirmed_threats),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = WarningAccentColor,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.confirmedThreats.forEach { indicator ->
+                                Text(
+                                    text = "• $indicator",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF3E2723),
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (result.suspiciousCharacteristics.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = WarningContainerColor),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_suspicious_characteristics),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = WarningAccentColor,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.suspiciousCharacteristics.forEach { indicator ->
+                                Text(
+                                    text = "• $indicator",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF3E2723),
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (result.informationalObservations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.label_informational_observations),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            result.informationalObservations.forEach { item ->
+                                Text(
+                                    text = "• $item",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (result.suspiciousIndicators.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Card(
                     colors = CardDefaults.cardColors(containerColor = WarningContainerColor),

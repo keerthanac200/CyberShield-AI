@@ -67,6 +67,35 @@ class UrlScanModelsTest {
         assertEquals("critical", block.riskLevel)
         assertEquals(95, block.riskScore)
         assertEquals(2, block.suspiciousIndicators.size)
+        assertTrue(block.confirmedThreats.isEmpty())
+        assertTrue(block.suspiciousCharacteristics.isEmpty())
+        assertTrue(block.informationalObservations.isEmpty())
+    }
+
+    @Test
+    fun parseResponseJson_parsesStructuredEvidenceGroups() {
+        val json = """
+            {
+              "action": "warn",
+              "risk_level": "medium",
+              "risk_score": 30,
+              "scheme": "https",
+              "normalized_host": "example.shop",
+              "sanitized_url": "https://example.shop/login",
+              "suspicious_indicators": ["Single login term", "Shortened path"],
+              "confirmed_threats": ["Blocked embedded script"],
+              "suspicious_characteristics": ["Unverified domain resemblance"],
+              "informational_observations": ["Uncommon domain extension (.shop)"],
+              "explanation": "Evidence breakdown test.",
+              "recommended_actions": ["Verify carefully."]
+            }
+        """.trimIndent()
+
+        val parsed = UrlScanJson.parseResponseJson(json, "https://example.shop/login")
+        assertNotNull(parsed)
+        assertEquals(listOf("Blocked embedded script"), parsed!!.confirmedThreats)
+        assertEquals(listOf("Unverified domain resemblance"), parsed.suspiciousCharacteristics)
+        assertEquals(listOf("Uncommon domain extension (.shop)"), parsed.informationalObservations)
     }
 
     @Test

@@ -35,19 +35,27 @@ class UrlScanRepository(
     }
     private val inFlight = HashMap<String, CompletableDeferred<UrlScanResult>>()
 
-    suspend fun scanUrl(url: String, includeAi: Boolean = false): UrlScanResult {
+    suspend fun scanUrl(
+        url: String,
+        includeAi: Boolean = false,
+        bypassCache: Boolean = false,
+    ): UrlScanResult {
         val cleaned = url.trim()
         val key = sha256Hex(cleaned)
 
         val existingDeferred = mutex.withLock {
-            val now = clockMs()
-            val cached = cache[key]
-            if (cached != null && cached.expiresAtMs > now) {
-                return cached.result.copy(
-                    cached = true,
-                    sanitizedUrl = UrlScanJson.redactForDisplay(cleaned),
-                )
-            } else if (cached != null) {
+            if (!bypassCache) {
+                val now = clockMs()
+                val cached = cache[key]
+                if (cached != null && cached.expiresAtMs > now) {
+                    return cached.result.copy(
+                        cached = true,
+                        sanitizedUrl = UrlScanJson.redactForDisplay(cleaned),
+                    )
+                } else if (cached != null) {
+                    cache.remove(key)
+                }
+            } else {
                 cache.remove(key)
             }
 

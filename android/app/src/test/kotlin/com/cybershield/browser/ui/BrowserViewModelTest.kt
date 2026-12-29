@@ -55,7 +55,11 @@ class BrowserViewModelTest {
         assertEquals(1, scanCount)
         assertNull(vm.uiState.value.pendingWarning)
         assertNull(vm.uiState.value.blockedResult)
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://google.com")))
+        assertEquals("https://google.com", vm.uiState.value.pendingLoad?.url)
+        val loadId = vm.uiState.value.pendingLoad!!.id
+        assertTrue(vm.consumePendingLoad(loadId))
+        assertFalse(vm.consumePendingLoad(loadId))
+        assertNull(vm.uiState.value.pendingLoad)
 
         // WebView canonicalizing trailing slash must NOT trigger a duplicate scan loop.
         assertFalse(vm.shouldInterceptNavigation("https://google.com/", isRedirect = false))
@@ -80,13 +84,13 @@ class BrowserViewModelTest {
         advanceUntilIdle()
 
         assertNotNull(vm.uiState.value.pendingWarning)
-        assertFalse(commands.any { it is WebViewCommand.LoadUrl })
+        assertNull(vm.uiState.value.pendingLoad)
 
         vm.proceedPastWarning()
         advanceUntilIdle()
 
         assertNull(vm.uiState.value.pendingWarning)
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://bit.ly/demo")))
+        assertEquals("https://bit.ly/demo", vm.uiState.value.pendingLoad?.url)
 
         collector.cancel()
     }
@@ -106,12 +110,12 @@ class BrowserViewModelTest {
 
         assertNotNull(vm.uiState.value.blockedResult)
         assertEquals(ScanAction.BLOCK, vm.uiState.value.blockedResult!!.action)
-        assertFalse(commands.any { it is WebViewCommand.LoadUrl })
+        assertNull(vm.uiState.value.pendingLoad)
 
         // Attempting to proceed must remain a strict no-op for BLOCK verdicts.
         vm.proceedPastWarning()
         advanceUntilIdle()
-        assertFalse(commands.any { it is WebViewCommand.LoadUrl })
+        assertNull(vm.uiState.value.pendingLoad)
         assertNotNull(vm.uiState.value.blockedResult)
 
         collector.cancel()
@@ -133,7 +137,8 @@ class BrowserViewModelTest {
 
         vm.submitAddress("https://safe.example.com")
         advanceUntilIdle()
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://safe.example.com")))
+        assertEquals("https://safe.example.com", vm.uiState.value.pendingLoad?.url)
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
 
         val intercepted = vm.shouldInterceptNavigation(
             "http://sbi-kyc-verification.xyz/login",
@@ -143,7 +148,7 @@ class BrowserViewModelTest {
         advanceUntilIdle()
 
         assertNotNull(vm.uiState.value.blockedResult)
-        assertFalse(commands.contains(WebViewCommand.LoadUrl("http://sbi-kyc-verification.xyz/login")))
+        assertNull(vm.uiState.value.pendingLoad)
 
         collector.cancel()
     }
@@ -169,30 +174,79 @@ class BrowserViewModelTest {
 
         assertNotNull(vm.uiState.value.pendingWarning)
         assertTrue(vm.uiState.value.pendingWarning!!.isBackendUnavailable)
-        assertFalse(commands.any { it is WebViewCommand.LoadUrl })
+        assertNull(vm.uiState.value.pendingLoad)
 
         vm.retryPendingScan()
         advanceUntilIdle()
 
         assertNull(vm.uiState.value.pendingWarning)
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://example.org")))
+        assertEquals("https://example.org", vm.uiState.value.pendingLoad?.url)
         assertEquals(2, calls)
 
         collector.cancel()
     }
 
     @Test
-    fun tlsError_showsHardBlockOverlay() = runTest(testDispatcher) {
+    fun tlsError_differentiatesMismatchExpiredUntrustedWithoutFake100Score() = runTest(testDispatcher) {
+        val scanned = mutableListOf<String>()
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanned.add(url)
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        // SWAYAM case: SSL_IDMISMATCH (2) on https://www.swayam.gov.in
+        vm.onSslErrorBlocked("https://www.swayam.gov.in", primaryError = 2)
+        val mismatch = vm.uiState.value.blockedResult
+        assertNotNull(mismatch)
+        assertEquals(ScanAction.BLOCK, mismatch!!.action)
+        assertNull(mismatch.riskScore)
+        assertEquals("medium", mismatch.riskLevel)
+        assertEquals("local_tls_policy", mismatch.analysisProvider)
+        assertTrue(mismatch.explanation.contains("not a confirmed phishing verdict"))
+        assertEquals("https://swayam.gov.in", mismatch.alternateSafeUrl)
+
+        // Safe alternate must still go through the normal URL scanner first.
+        vm.tryAlternateUrl(mismatch.alternateSafeUrl!!)
+        advanceUntilIdle()
+        assertEquals(listOf("https://swayam.gov.in"), scanned)
+        assertEquals("https://swayam.gov.in", vm.uiState.value.pendingLoad?.url)
+
+        // Expired certificate (1)
+        vm.onSslErrorBlocked("https://expired.badssl.com/", primaryError = 1)
+        val expired = vm.uiState.value.blockedResult
+        assertNotNull(expired)
+        assertNull(expired!!.riskScore)
+        assertEquals("high", expired.riskLevel)
+        assertNull(expired.alternateSafeUrl)
+        assertTrue(expired.explanation.contains("expired"))
+
+        // Untrusted / self-signed certificate (3)
+        vm.onSslErrorBlocked("https://self-signed.badssl.com/", primaryError = 3)
+        val untrusted = vm.uiState.value.blockedResult
+        assertNotNull(untrusted)
+        assertNull(untrusted!!.riskScore)
+        assertTrue(untrusted.explanation.contains("self-signed"))
+    }
+
+    @Test
+    fun scriptMimeError_onWwwHostSuggestsApexWithoutWeakeningSecurity() = runTest(testDispatcher) {
         val vm = BrowserViewModel(
             UrlScanRepository(api = { url, _ ->
                 UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
             })
         )
 
-        vm.onSslErrorBlocked("https://expired.badssl.com/")
-        assertNotNull(vm.uiState.value.blockedResult)
-        assertEquals(ScanAction.BLOCK, vm.uiState.value.blockedResult!!.action)
-        assertEquals(100, vm.uiState.value.blockedResult!!.riskScore)
+        vm.handleExternalUrl("https://www.cybercrime.gov.in")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+
+        vm.onScriptLoadError("A website script failed to load due to a server MIME-type mismatch.")
+        assertTrue(vm.uiState.value.isNoticeError)
+        val notice = vm.uiState.value.securityNotice.orEmpty()
+        assertTrue(notice.contains("www."))
+        assertTrue(notice.contains("https://cybercrime.gov.in"))
     }
 
     @Test
@@ -278,13 +332,14 @@ class BrowserViewModelTest {
         // 1. Safe site allowed
         vm.submitAddress("https://safe.example.com")
         advanceUntilIdle()
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://safe.example.com")))
+        assertEquals("https://safe.example.com", vm.uiState.value.pendingLoad?.url)
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
 
         // 2. Redirect to phishing site blocked
         assertTrue(vm.shouldInterceptNavigation("http://evil-kyc.xyz/login", isRedirect = true))
         advanceUntilIdle()
         assertNotNull(vm.uiState.value.blockedResult)
-        assertFalse(commands.contains(WebViewCommand.LoadUrl("http://evil-kyc.xyz/login")))
+        assertNull(vm.uiState.value.pendingLoad)
 
         // 3. Warned site requires user confirmation
         vm.submitAddress("https://short.link/deal")
@@ -292,7 +347,8 @@ class BrowserViewModelTest {
         assertNotNull(vm.uiState.value.pendingWarning)
         vm.proceedPastWarning()
         advanceUntilIdle()
-        assertTrue(commands.contains(WebViewCommand.LoadUrl("https://short.link/deal")))
+        assertEquals("https://short.link/deal", vm.uiState.value.pendingLoad?.url)
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
 
         // 4. APK download requires confirmation then starts safely; failure reported gracefully
         vm.onDownloadRequested(
@@ -311,6 +367,190 @@ class BrowserViewModelTest {
         assertTrue(vm.uiState.value.securityNotice!!.contains("Download failed"))
 
         collector.cancel()
+    }
+
+    @Test
+    fun externalHttpsAllow_scansFirstAndBuffersLoadUntilWebViewAttaches() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        vm.handleExternalUrl("https://www.wikipedia.org/wiki/Security")
+        assertTrue(vm.uiState.value.isScanning)
+        assertNull(vm.uiState.value.pendingLoad)
+
+        advanceUntilIdle()
+
+        assertEquals(1, scanCount)
+        assertFalse(vm.uiState.value.isScanning)
+        val pending = vm.uiState.value.pendingLoad
+        assertNotNull(pending)
+        assertEquals("https://www.wikipedia.org/wiki/Security", pending!!.url)
+
+        // Simulates WebView attaching later and consuming the buffered command exactly once.
+        assertTrue(vm.consumePendingLoad(pending.id))
+        assertFalse(vm.consumePendingLoad(pending.id))
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
+    @Test
+    fun externalHttpsWarn_requiresConfirmationAndForcesFreshScanOnReopen() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.WARN, 40, url))
+            })
+        )
+
+        vm.handleExternalUrl("https://bit.ly/ext-warn")
+        advanceUntilIdle()
+
+        assertEquals(1, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+        assertNull(vm.uiState.value.pendingLoad)
+
+        vm.proceedPastWarning()
+        val firstLoad = vm.uiState.value.pendingLoad
+        assertNotNull(firstLoad)
+        assertEquals("https://bit.ly/ext-warn", firstLoad!!.url)
+        vm.consumePendingLoad(firstLoad.id)
+
+        // Reopening the exact same URL from another app must force a fresh scan & warning.
+        vm.handleExternalUrl("https://bit.ly/ext-warn")
+        advanceUntilIdle()
+
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
+    @Test
+    fun externalHttpsBlock_preventsLoadAndCannotBeBypassed() = runTest(testDispatcher) {
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                UrlScanOutcome.Success(resultFor(ScanAction.BLOCK, 98, url))
+            })
+        )
+
+        vm.handleExternalUrl("https://phishing-bank-login.xyz/kyc")
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.blockedResult)
+        assertEquals(ScanAction.BLOCK, vm.uiState.value.blockedResult!!.action)
+        assertNull(vm.uiState.value.pendingLoad)
+
+        vm.proceedPastWarning()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingLoad)
+        assertNotNull(vm.uiState.value.blockedResult)
+    }
+
+    @Test
+    fun externalHttpUrl_isScannedFirstAndCleartextFailureExplainsPolicyWithoutUpgrade() = runTest(testDispatcher) {
+        val scannedUrls = mutableListOf<String>()
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scannedUrls.add(url)
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        vm.handleExternalUrl("http://example.com/info?token=SECRET_TOKEN")
+        advanceUntilIdle()
+
+        assertEquals(listOf("http://example.com/info?token=SECRET_TOKEN"), scannedUrls)
+        // Must NOT silently upgrade HTTP to HTTPS.
+        assertEquals("http://example.com/info?token=SECRET_TOKEN", vm.uiState.value.pendingLoad?.url)
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+
+        // Simulate Android WebView rejecting cleartext HTTP due to usesCleartextTraffic=false.
+        vm.onLoadError("net::ERR_CLEARTEXT_NOT_PERMITTED", "http://example.com/info?token=SECRET_TOKEN")
+        val blocked = vm.uiState.value.blockedResult
+        assertNotNull(blocked)
+        assertEquals("local_cleartext_policy", blocked!!.analysisProvider)
+        assertTrue(blocked.explanation.contains("ERR_CLEARTEXT_NOT_PERMITTED"))
+        assertTrue(blocked.explanation.contains("does not silently upgrade"))
+        assertFalse(blocked.sanitizedUrl.contains("SECRET_TOKEN"))
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
+    @Test
+    fun externalNullBlankAndBareText_areBlockedLocallyWithoutSearchOrScan() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        val invalidInputs = listOf(null, "", "   ", "hello world search query", "example.com")
+        for (input in invalidInputs) {
+            vm.handleExternalUrl(input)
+            advanceUntilIdle()
+            assertEquals("Must not scan invalid external input: $input", 0, scanCount)
+            assertNotNull("Must block invalid external input: $input", vm.uiState.value.blockedResult)
+            assertNull("Must not queue load for: $input", vm.uiState.value.pendingLoad)
+        }
+    }
+
+    @Test
+    fun externalDangerousSchemes_areBlockedLocallyWithoutScan() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        val dangerous = listOf(
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "content://com.example.provider/secret",
+            "intent://scan/#Intent;scheme=http;end",
+            "tel:100",
+            "upi://pay?pa=scammer@upi&am=5000",
+        )
+        for (uri in dangerous) {
+            vm.handleExternalUrl(uri)
+            advanceUntilIdle()
+            assertEquals("Must not scan scheme URI: $uri", 0, scanCount)
+            val blocked = vm.uiState.value.blockedResult
+            assertNotNull("Must block scheme URI: $uri", blocked)
+            assertEquals(ScanAction.BLOCK, blocked!!.action)
+            assertNull(vm.uiState.value.pendingLoad)
+            assertFalse("Raw payload must be redacted", blocked.sanitizedUrl.contains("scammer@upi"))
+        }
+    }
+
+    @Test
+    fun externalBidiAndControlChars_areBlockedLocallyWithoutScan() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            })
+        )
+
+        val badUrls = listOf(
+            "https://example.com/\u202Efdp.exe",
+            "https://example.com/\nInjected-Header: 1",
+            "https://example.com/\u0000path",
+        )
+        for (url in badUrls) {
+            vm.handleExternalUrl(url)
+            advanceUntilIdle()
+            assertEquals("Must not scan unsafe URL", 0, scanCount)
+            assertNotNull(vm.uiState.value.blockedResult)
+            assertNull(vm.uiState.value.pendingLoad)
+        }
     }
 
     private fun resultFor(action: ScanAction, score: Int, url: String) = UrlScanResult(

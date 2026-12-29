@@ -5,7 +5,16 @@ import com.cybershield.browser.data.UrlScanResult
 import com.cybershield.browser.security.PendingDownload
 
 /**
- * Immutable UI state for the CyberShield AI Security Browser (Increment 3).
+ * Pending one-shot URL load request buffered in UI state so cold-start
+ * external links are never dropped before WebView finishes attaching.
+ */
+data class PendingLoadRequest(
+    val id: Long,
+    val url: String,
+)
+
+/**
+ * Immutable UI state for the CyberShield AI Security Browser.
  */
 data class BrowserUiState(
     val addressInput: String = "",
@@ -18,6 +27,8 @@ data class BrowserUiState(
     val progress: Int = 0,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
+    val isDefaultBrowser: Boolean = false,
+    val pendingLoad: PendingLoadRequest? = null,
     val lastScanAction: ScanAction? = null,
     val lastScanScore: Int? = null,
     val pendingWarning: UrlScanResult? = null,

@@ -39,4 +39,14 @@
     <string name="unverified_download_warning">This download URL triggered a warning or could not be verified. Proceed only if you trust the source.</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_confirm_download">Confirm Download</string>
+    <string name="default_browser_title">Default browser</string>
+    <string name="default_browser_active">CyberShield Browser is your default browser. Links opened from other apps are scanned before loading.</string>
+    <string name="default_browser_inactive">Set CyberShield Browser as your default browser so HTTP/HTTPS links opened from other apps are scanned before loading.</string>
+    <string name="action_set_default_browser">Set as Default Browser</string>
+    <string name="default_browser_active_badge">Default browser active</string>
+    <string name="label_confirmed_threats">Confirmed threat evidence</string>
+    <string name="label_suspicious_characteristics">Suspicious characteristics</string>
+    <string name="label_informational_observations">Informational observations</string>
+    <string name="tls_error_title">Connection Security Error</string>
+    <string name="action_try_without_www">Try without www (scanned first)</string>
 </resources>

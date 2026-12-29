@@ -28,6 +28,10 @@ data class UrlScanResult(
     val cached: Boolean,
     val disclaimer: String,
     val isBackendUnavailable: Boolean = false,
+    val confirmedThreats: List<String> = emptyList(),
+    val suspiciousCharacteristics: List<String> = emptyList(),
+    val informationalObservations: List<String> = emptyList(),
+    val alternateSafeUrl: String? = null,
 )
 
 /**
@@ -71,6 +75,9 @@ object UrlScanJson {
             ?: fallbackSanitizedUrl
         val hasQueryParams = (root["has_query_params"] as? Boolean) ?: false
         val suspiciousIndicators = stringList(root["suspicious_indicators"])
+        val confirmedThreats = stringList(root["confirmed_threats"])
+        val suspiciousCharacteristics = stringList(root["suspicious_characteristics"])
+        val informationalObservations = stringList(root["informational_observations"])
         val explanation = (root["explanation"] as? String)?.takeIf { it.isNotBlank() }
             ?: defaultExplanation(action)
         val recommendedActions = stringList(root["recommended_actions"])
@@ -97,6 +104,9 @@ object UrlScanJson {
             cached = cached,
             disclaimer = disclaimer,
             isBackendUnavailable = false,
+            confirmedThreats = confirmedThreats,
+            suspiciousCharacteristics = suspiciousCharacteristics,
+            informationalObservations = informationalObservations,
         )
     }
 

@@ -14,6 +14,7 @@ import com.cybershield.browser.security.PendingDownload
 import com.cybershield.browser.security.SafeWebViewCallbacks
 import com.cybershield.browser.security.UrlPolicy
 import com.cybershield.browser.ui.state.BrowserUiState
+import com.cybershield.browser.ui.state.PendingLoadRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,6 @@ import kotlinx.coroutines.launch
  * One-shot commands issued from ViewModel to the hosted Android WebView.
  */
 sealed interface WebViewCommand {
-    data class LoadUrl(val url: String) : WebViewCommand
     data class StartDownload(val download: PendingDownload) : WebViewCommand
     data object GoBack : WebViewCommand
     data object GoForward : WebViewCommand
@@ -54,10 +54,65 @@ class BrowserViewModel(
 
     private var scanJob: Job? = null
     private var downloadScanJob: Job? = null
+    private var nextLoadId: Long = 0L
     private var activeApprovedCanonical: String? = null
     private var oneTimeApprovedCanonical: String? = null
     private val userConfirmedWarnCanonicals = HashSet<String>()
     private var activeScanCanonical: String? = null
+
+    fun setDefaultBrowserStatus(isDefault: Boolean) {
+        _uiState.update { it.copy(isDefaultBrowser = isDefault) }
+    }
+
+    /**
+     * Atomically consumes a buffered URL load request once WebView is attached,
+     * preventing both cold-start dropped loads and duplicate load calls.
+     */
+    fun consumePendingLoad(id: Long): Boolean {
+        var consumed = false
+        _uiState.update { state ->
+            if (state.pendingLoad?.id == id) {
+                consumed = true
+                state.copy(pendingLoad = null)
+            } else {
+                state
+            }
+        }
+        return consumed
+    }
+
+    /**
+     * Safe entry point for external ACTION_VIEW intents from other Android apps.
+     * - Strictly accepts only explicit HTTP/HTTPS URLs (never falls back to Google Search).
+     * - Blocks malformed, empty, dangerous, external-app, and BiDi/control-char inputs locally.
+     * - Always forces a fresh backend scan (`forceRescan = true`) before WebView navigation.
+     */
+    fun handleExternalUrl(rawUrl: String?) {
+        val candidate = rawUrl?.trim().orEmpty()
+        if (candidate.isEmpty()) {
+            showLocalBlock(
+                url = "",
+                reason = "External link was empty or missing a valid web address.",
+                scheme = "",
+            )
+            return
+        }
+
+        when (val check = UrlPolicy.checkNavigationScheme(candidate)) {
+            is UrlPolicy.InputResolution.LoadUrl -> {
+                userConfirmedWarnCanonicals.remove(canonicalForMatch(check.url))
+                startScanAndNavigate(check.url, forceRescan = true)
+            }
+
+            is UrlPolicy.InputResolution.Blocked -> {
+                showLocalBlock(
+                    url = candidate,
+                    reason = check.reason,
+                    scheme = check.scheme,
+                )
+            }
+        }
+    }
 
     fun onAddressInputChanged(value: String) {
         _uiState.update { it.copy(addressInput = value) }
@@ -112,6 +167,7 @@ class BrowserViewModel(
                 isScanning = false,
                 isLoading = true,
                 progress = 5,
+                pendingLoad = PendingLoadRequest(id = ++nextLoadId, url = rawUrl),
                 pendingWarning = null,
                 pendingWarningRawUrl = "",
                 pendingDownload = null,
@@ -122,7 +178,6 @@ class BrowserViewModel(
                 lastScanScore = warning.riskScore,
             )
         }
-        _commands.tryEmit(WebViewCommand.LoadUrl(rawUrl))
     }
 
     fun retryPendingScan() {
@@ -291,6 +346,7 @@ class BrowserViewModel(
                 scanningUrl = "",
                 progress = 0,
                 pageTitle = "",
+                pendingLoad = null,
                 pendingWarning = null,
                 pendingWarningRawUrl = "",
                 pendingDownload = null,
@@ -463,47 +519,197 @@ class BrowserViewModel(
         _uiState.update { it.copy(pageTitle = title) }
     }
 
-    override fun onSslErrorBlocked(url: String) {
+    /**
+     * Routes a safe alternate host suggestion (e.g. without 'www.' after an SSL_IDMISMATCH)
+     * strictly through the normal external URL validation, fresh scan, and TLS verification flow.
+     */
+    fun tryAlternateUrl(url: String) {
+        handleExternalUrl(url)
+    }
+
+    override fun onSslErrorBlocked(url: String, primaryError: Int) {
         cancelActiveScan()
         activeApprovedCanonical = null
         oneTimeApprovedCanonical = null
         val safeUrl = UrlScanJson.redactForDisplay(url)
+        val details = describeSslError(url, primaryError)
         _uiState.update {
             it.copy(
                 isScanning = false,
                 scanningUrl = "",
                 isLoading = false,
                 progress = 0,
+                pendingLoad = null,
                 pendingWarning = null,
                 pendingWarningRawUrl = "",
                 blockedResult = UrlScanResult(
                     action = ScanAction.BLOCK,
-                    riskLevel = "critical",
-                    riskScore = 100,
+                    riskLevel = details.riskLevel,
+                    riskScore = null,
                     scheme = UrlPolicy.extractScheme(url),
                     normalizedHost = "",
                     sanitizedUrl = safeUrl.ifBlank { "Untrusted HTTPS connection" },
                     hasQueryParams = false,
-                    suspiciousIndicators = listOf(
-                        "Invalid, expired, self-signed, or mismatched TLS/SSL certificate",
-                    ),
-                    explanation = "Connection was cancelled immediately because this website failed TLS certificate verification.",
-                    recommendedActions = listOf(
-                        "Do not attempt to bypass certificate errors.",
-                        "Go back to safety or verify the official website address.",
-                    ),
+                    suspiciousIndicators = listOf(details.indicator),
+                    explanation = details.explanation,
+                    recommendedActions = details.recommendations,
                     analysisProvider = "local_tls_policy",
                     isFallback = false,
                     cached = false,
                     disclaimer = UrlScanJson.DEFAULT_DISCLAIMER,
+                    suspiciousCharacteristics = listOf(details.indicator),
+                    informationalObservations = details.informational,
+                    alternateSafeUrl = details.alternateWithoutWww,
                 ),
                 lastScanAction = ScanAction.BLOCK,
-                lastScanScore = 100,
+                lastScanScore = null,
             )
         }
     }
 
-    override fun onLoadError(description: String) {
+    override fun onScriptLoadError(hint: String) {
+        val current = _uiState.value.currentUrl
+        val altWithoutWww = stripWwwIfHttps(current)
+        val notice = if (altWithoutWww != null) {
+            "This site failed to load a script on its 'www.' address ($hint). " +
+                "If the page stays blank, try opening ${UrlScanJson.redactForDisplay(altWithoutWww)}."
+        } else {
+            "This website reported a script loading error ($hint) and may appear blank."
+        }
+        _uiState.update {
+            if (it.blockedResult != null || it.pendingWarning != null || it.isScanning) {
+                it
+            } else {
+                it.copy(securityNotice = notice, isNoticeError = true)
+            }
+        }
+    }
+
+    private data class SslErrorDetails(
+        val riskLevel: String,
+        val indicator: String,
+        val explanation: String,
+        val recommendations: List<String>,
+        val informational: List<String> = emptyList(),
+        val alternateWithoutWww: String? = null,
+    )
+
+    private fun describeSslError(url: String, primaryError: Int): SslErrorDetails {
+        val altWithoutWww = stripWwwIfHttps(url)
+        return when (primaryError) {
+            // SslError.SSL_IDMISMATCH == 2
+            2 -> SslErrorDetails(
+                riskLevel = "medium",
+                indicator = "TLS certificate hostname mismatch (SSL_IDMISMATCH)",
+                explanation = "Connection cancelled because the server's TLS certificate does not match the requested hostname. " +
+                    "This is a connection-security error, not a confirmed phishing verdict—some legitimate sites misconfigure their 'www.' certificate.",
+                recommendations = buildList {
+                    add("Do not bypass certificate errors.")
+                    if (altWithoutWww != null) {
+                        add("You can try the address without 'www.'—CyberShield will scan it first and enforce full TLS verification.")
+                    } else {
+                        add("Verify the official website address before retrying.")
+                    }
+                },
+                informational = if (altWithoutWww != null) {
+                    listOf("Alternate address without 'www.' is available for normal scanned loading.")
+                } else {
+                    emptyList()
+                },
+                alternateWithoutWww = altWithoutWww,
+            )
+            // SslError.SSL_EXPIRED == 1, SSL_NOTYETVALID == 0, SSL_DATE_INVALID == 4
+            0, 1, 4 -> SslErrorDetails(
+                riskLevel = "high",
+                indicator = "TLS certificate date is expired or not yet valid",
+                explanation = "Connection cancelled because the website's TLS certificate date is invalid or expired. " +
+                    "Check your device date and time, or try again once the site renews its certificate.",
+                recommendations = listOf(
+                    "Do not bypass certificate errors.",
+                    "Confirm your phone's date and time are set automatically.",
+                ),
+            )
+            // SslError.SSL_UNTRUSTED == 3
+            3 -> SslErrorDetails(
+                riskLevel = "high",
+                indicator = "TLS certificate is not signed by a trusted authority (SSL_UNTRUSTED)",
+                explanation = "Connection cancelled because the website's TLS certificate is self-signed or issued by an untrusted authority. " +
+                    "This can happen on captive Wi-Fi portals or during network interception.",
+                recommendations = listOf(
+                    "Do not bypass certificate errors.",
+                    "Switch to a trusted network (such as mobile data) and verify the official address.",
+                ),
+            )
+            else -> SslErrorDetails(
+                riskLevel = "high",
+                indicator = "TLS certificate verification failed",
+                explanation = "Connection was cancelled because the website failed TLS certificate verification. " +
+                    "This is a connection-security error and not necessarily proof of a scam.",
+                recommendations = listOf(
+                    "Do not attempt to bypass certificate errors.",
+                    "Go back to safety or verify the official website address.",
+                ),
+            )
+        }
+    }
+
+    private fun stripWwwIfHttps(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("https://www.", ignoreCase = true)) return null
+        val remainder = trimmed.substring("https://www.".length)
+        if (remainder.isBlank() || remainder.startsWith("/") || remainder.startsWith(".")) return null
+        val candidate = "https://$remainder"
+        return if (UrlPolicy.checkNavigationScheme(candidate) is UrlPolicy.InputResolution.LoadUrl) {
+            candidate
+        } else {
+            null
+        }
+    }
+
+    override fun onLoadError(description: String, failingUrl: String) {
+        if (description.contains("ERR_CLEARTEXT_NOT_PERMITTED", ignoreCase = true)) {
+            cancelActiveScan()
+            activeApprovedCanonical = null
+            oneTimeApprovedCanonical = null
+            val safeUrl = UrlScanJson.redactForDisplay(
+                failingUrl.ifBlank { _uiState.value.currentUrl },
+            )
+            _uiState.update {
+                it.copy(
+                    isScanning = false,
+                    scanningUrl = "",
+                    isLoading = false,
+                    progress = 0,
+                    pendingLoad = null,
+                    pendingWarning = null,
+                    pendingWarningRawUrl = "",
+                    blockedResult = UrlScanResult(
+                        action = ScanAction.BLOCK,
+                        riskLevel = "medium",
+                        riskScore = null,
+                        scheme = "http",
+                        normalizedHost = "",
+                        sanitizedUrl = safeUrl.ifBlank { "Unencrypted HTTP link" },
+                        hasQueryParams = false,
+                        suspiciousIndicators = listOf(
+                            "Unencrypted HTTP connection blocked by strict network security policy",
+                        ),
+                        explanation = "CyberShield scanned this link first, but blocked loading it over unencrypted HTTP (ERR_CLEARTEXT_NOT_PERMITTED). CyberShield does not silently upgrade HTTP links to HTTPS.",
+                        recommendedActions = listOf(
+                            "Check whether the website offers an official https:// address.",
+                            "Avoid entering passwords, OTPs, or payment details on unencrypted HTTP websites.",
+                        ),
+                        analysisProvider = "local_cleartext_policy",
+                        isFallback = false,
+                        cached = false,
+                        disclaimer = UrlScanJson.DEFAULT_DISCLAIMER,
+                    ),
+                    securityNotice = null,
+                    isNoticeError = false,
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 securityNotice = "Could not load page: $description",
@@ -540,6 +746,7 @@ class BrowserViewModel(
                 scanningUrl = UrlScanJson.redactForDisplay(url),
                 isLoading = false,
                 progress = 0,
+                pendingLoad = null,
                 pendingWarning = null,
                 pendingWarningRawUrl = "",
                 pendingDownload = null,
@@ -550,7 +757,11 @@ class BrowserViewModel(
         }
 
         scanJob = viewModelScope.launch {
-            val scanResult = scanRepository.scanUrl(url, includeAi = false)
+            val scanResult = scanRepository.scanUrl(
+                url = url,
+                includeAi = false,
+                bypassCache = forceRescan,
+            )
             if (activeScanCanonical != canonical) {
                 return@launch
             }
@@ -569,6 +780,7 @@ class BrowserViewModel(
                             scanningUrl = "",
                             isLoading = true,
                             progress = 5,
+                            pendingLoad = PendingLoadRequest(id = ++nextLoadId, url = url),
                             pendingWarning = null,
                             pendingWarningRawUrl = "",
                             blockedResult = null,
@@ -576,7 +788,6 @@ class BrowserViewModel(
                             lastScanScore = scanResult.riskScore,
                         )
                     }
-                    _commands.tryEmit(WebViewCommand.LoadUrl(url))
                 }
 
                 ScanAction.WARN -> {
@@ -628,6 +839,7 @@ class BrowserViewModel(
                 scanningUrl = "",
                 isLoading = false,
                 progress = 0,
+                pendingLoad = null,
                 pendingWarning = null,
                 pendingWarningRawUrl = "",
                 blockedResult = UrlScanResult(

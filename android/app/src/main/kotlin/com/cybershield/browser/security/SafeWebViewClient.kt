@@ -3,6 +3,7 @@ package com.cybershield.browser.security
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -67,8 +68,9 @@ interface SafeWebViewCallbacks {
     fun onPageFinished(url: String, canGoBack: Boolean, canGoForward: Boolean)
     fun onProgressChanged(progress: Int)
     fun onTitleChanged(title: String)
-    fun onSslErrorBlocked(url: String)
-    fun onLoadError(description: String)
+    fun onSslErrorBlocked(url: String, primaryError: Int = -1)
+    fun onLoadError(description: String, failingUrl: String = "")
+    fun onScriptLoadError(hint: String) {}
 }
 
 /**
@@ -117,7 +119,8 @@ class SafeWebViewClient(
         handler?.cancel()
         view?.stopLoading()
         val failingUrl = error?.url.orEmpty()
-        callbacks.onSslErrorBlocked(failingUrl)
+        val primaryError = error?.primaryError ?: -1
+        callbacks.onSslErrorBlocked(failingUrl, primaryError)
     }
 
     override fun onReceivedError(
@@ -129,7 +132,8 @@ class SafeWebViewClient(
         if (request?.isForMainFrame == true) {
             val description = error?.description?.toString()?.takeIf { it.isNotBlank() }
                 ?: "Unable to load this website."
-            callbacks.onLoadError(description)
+            val failingUrl = request.url?.toString().orEmpty()
+            callbacks.onLoadError(description, failingUrl)
         }
     }
 }
@@ -161,5 +165,19 @@ class SafeWebChromeClient(
         callback: GeolocationPermissions.Callback?,
     ) {
         callback?.invoke(origin, false, false)
+    }
+
+    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+        if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+            val msg = consoleMessage.message().orEmpty().lowercase()
+            if (msg.contains("failed to load module script") ||
+                msg.contains("strict mime type checking is enforced")
+            ) {
+                callbacks.onScriptLoadError(
+                    "A website script failed to load due to a server MIME-type mismatch.",
+                )
+            }
+        }
+        return false
     }
 }

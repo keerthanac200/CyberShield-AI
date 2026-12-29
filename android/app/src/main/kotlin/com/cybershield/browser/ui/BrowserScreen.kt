@@ -55,6 +55,7 @@ import com.cybershield.browser.ui.components.WarningOverlay
 fun BrowserScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowserViewModel = viewModel(),
+    onRequestDefaultBrowser: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -71,10 +72,19 @@ fun BrowserScreen(
         }
     }
 
+    // Deliver any approved URL only after WebView is attached so cold-start
+    // external links are never dropped and never loaded twice.
+    LaunchedEffect(webViewRef, state.pendingLoad) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        val request = state.pendingLoad ?: return@LaunchedEffect
+        if (viewModel.consumePendingLoad(request.id)) {
+            webView.loadUrl(request.url)
+        }
+    }
+
     LaunchedEffect(viewModel, webViewRef) {
         viewModel.commands.collect { command ->
             when (command) {
-                is WebViewCommand.LoadUrl -> webViewRef?.loadUrl(command.url)
                 is WebViewCommand.StartDownload -> {
                     val result = SafeDownloader.enqueue(context, command.download)
                     viewModel.onDownloadEnqueueResult(
@@ -211,6 +221,7 @@ fun BrowserScreen(
                             result = blocked,
                             onGoBack = viewModel::goBack,
                             onGoHome = viewModel::goHome,
+                            onTryAlternateUrl = viewModel::tryAlternateUrl,
                         )
                     }
                 }
@@ -259,6 +270,8 @@ fun BrowserScreen(
                 state.isHome -> {
                     HomeScreen(
                         onOpenUrl = { url -> viewModel.submitAddress(url) },
+                        isDefaultBrowser = state.isDefaultBrowser,
+                        onRequestDefaultBrowser = onRequestDefaultBrowser,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

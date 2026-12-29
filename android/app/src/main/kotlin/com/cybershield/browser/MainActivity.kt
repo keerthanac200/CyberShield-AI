@@ -1,29 +1,127 @@
 package com.cybershield.browser
 
+import android.app.role.RoleManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import com.cybershield.browser.ui.BrowserScreen
+import com.cybershield.browser.ui.BrowserViewModel
 import com.cybershield.browser.ui.theme.CyberShieldBrowserTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val browserViewModel: BrowserViewModel by viewModels()
+
+    private val defaultBrowserRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        refreshDefaultBrowserStatus()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        refreshDefaultBrowserStatus()
+
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
+
         setContent {
             CyberShieldBrowserTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    BrowserScreen()
+                    BrowserScreen(
+                        viewModel = browserViewModel,
+                        onRequestDefaultBrowser = ::requestDefaultBrowserRole,
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshDefaultBrowserStatus()
+    }
+
+    /**
+     * Strictly accepts ACTION_VIEW intents and reads ONLY `intent.dataString`.
+     * Untrusted extras, headers (e.g. EXTRA_HEADERS), ClipData, and EXTRA_TEXT are ignored.
+     */
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) {
+            return
+        }
+        browserViewModel.handleExternalUrl(intent.dataString)
+    }
+
+    private fun refreshDefaultBrowserStatus() {
+        browserViewModel.setDefaultBrowserStatus(isDefaultBrowser())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isDefaultBrowser(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            roleManager != null &&
+                roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER) &&
+                roleManager.isRoleHeld(RoleManager.ROLE_BROWSER)
+        } else {
+            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val resolved = packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved?.activityInfo?.packageName == packageName
+        }
+    }
+
+    private fun requestDefaultBrowserRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                if (roleManager.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                    refreshDefaultBrowserStatus()
+                    return
+                }
+                defaultBrowserRoleLauncher.launch(
+                    roleManager.createRequestRoleIntent(RoleManager.ROLE_BROWSER),
+                )
+                return
+            }
+        }
+        openDefaultAppsSettings()
+    }
+
+    private fun openDefaultAppsSettings() {
+        val defaultAppsIntent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        try {
+            startActivity(defaultAppsIntent)
+        } catch (_: Exception) {
+            val appDetailsIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            startActivity(appDetailsIntent)
         }
     }
 }
