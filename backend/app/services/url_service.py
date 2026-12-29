@@ -74,6 +74,7 @@ _MULTI_PART_PUBLIC_SUFFIXES = frozenset(
         "co.in",
         "gov.in",
         "nic.in",
+        "bank.in",
         "ac.in",
         "org.in",
         "net.in",
@@ -96,8 +97,8 @@ _MULTI_PART_PUBLIC_SUFFIXES = frozenset(
 # Map of widely impersonated brands -> verified official domain suffixes.
 _BRAND_OFFICIAL_DOMAINS: dict[str, tuple[str, ...]] = {
     "sbi": ("sbi.co.in", "onlinesbi.sbi", "onlinesbi.com", "sbicard.com", "sbi.bank.in"),
-    "hdfc": ("hdfcbank.com", "hdfc.com", "hdfcbank.net"),
-    "icici": ("icicibank.com", "icici.com"),
+    "hdfc": ("hdfcbank.com", "hdfc.com", "hdfcbank.net", "hdfc.bank.in"),
+    "icici": ("icicibank.com", "icici.com", "icici.bank.in"),
     "axisbank": ("axisbank.com", "axisbank.co.in"),
     "kotak": ("kotak.com", "kotakbank.com"),
     "pnb": ("pnbindia.in", "netpnb.com"),

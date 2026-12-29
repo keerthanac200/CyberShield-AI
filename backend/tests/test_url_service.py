@@ -449,6 +449,49 @@ class TestUrlServiceHeuristics(unittest.IsolatedAsyncioTestCase):
                 res = await url_service.analyze_url(url)
                 self.assertLess(res.risk_score, 100)
 
+    async def test_official_icici_and_hdfc_bank_in_domains_allowed(self) -> None:
+        official = [
+            "https://www.icici.bank.in/",
+            "https://icici.bank.in/",
+            "https://retailnetbanking.icici.bank.in/",
+            "https://www.hdfc.bank.in/",
+            "https://hdfc.bank.in/",
+        ]
+        for url in official:
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertEqual(res.action, UrlAction.ALLOW)
+                self.assertEqual(res.risk_level, RiskLevel.LOW)
+                self.assertEqual(res.risk_score, 0)
+                self.assertEqual(res.suspicious_indicators, [])
+
+    async def test_bank_in_lookalikes_and_phishing_variants_still_flagged(self) -> None:
+        blocked = [
+            "https://icici-kyc-update.xyz",
+            "https://hdfc-secure-login.online",
+        ]
+        for url in blocked:
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertEqual(res.action, UrlAction.BLOCK)
+                self.assertGreaterEqual(res.risk_score, 60)
+
+        warned = [
+            "https://icici.bank.in.fake-example.com",
+            "https://hdfc.bank.in.phishing.net",
+            "https://fake-icici.bank.in/",
+            "https://unknown-hdfc.bank.in/",
+            "https://random-unverified-hdfc.com/",
+            "https://my-icici-portal.org/",
+            "http://www.icici.bank.in/login",
+            "https://www.hdfc.bank.in/update.apk",
+        ]
+        for url in warned:
+            with self.subTest(url=url):
+                res = await url_service.analyze_url(url)
+                self.assertIn(res.action, {UrlAction.WARN, UrlAction.BLOCK})
+                self.assertGreaterEqual(res.risk_score, 25)
+
 
 class TestUrlScanEndpoint(unittest.TestCase):
     """Endpoint tests for POST /api/v1/analyze/url."""
