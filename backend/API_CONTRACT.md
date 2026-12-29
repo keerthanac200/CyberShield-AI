@@ -30,6 +30,7 @@ Configured in `backend/app/main.py` via `ALLOWED_ORIGINS`:
 | :--- | :--- |
 | `RiskLevel` | `"low"`, `"medium"`, `"high"`, `"critical"` |
 | `SeverityLevel` | `"low"`, `"medium"`, `"high"`, `"critical"` |
+| `UrlAction` | `"allow"`, `"warn"`, `"block"` |
 | `AnalysisProvider` | `"gemini"`, `"rule_based"` |
 | `EmergencyCategory` | `"financial_fraud"`, `"phishing"`, `"otp_shared"`, `"account_hacked"`, `"identity_theft"`, `"online_shopping_scam"`, `"cyberbullying"`, `"suspicious_app"` |
 | `IncidentType` | `"clicked_link"`, `"entered_personal_info"`, `"shared_password"`, `"shared_otp"`, `"shared_bank_details"`, `"downloaded_file"`, `"downloaded_app"`, `"granted_remote_access"`, `"transferred_money"`, `"unsure"` |
@@ -408,3 +409,80 @@ Host: 127.0.0.1:8000
 3. Never ask users to enter passwords, OTPs, PINs, CVVs, or full card numbers into any CyberShield AI form.
 4. Show `analysis_provider` and `is_fallback` transparently when useful (e.g., indicate when rule-based fallback analyzed a message).
 5. On Windows local development, the first real `POST /api/v1/analyze/screenshot` call may take longer while EasyOCR initializes and loads English model weights.
+
+---
+
+## 7. URL Safety Scanner (Android Security Browser)
+
+- **Method & Path:** `POST /api/v1/analyze/url`
+- **Purpose:** Statically inspect a candidate URL **without fetching or visiting it** (SSRF-free) and return a deterministic navigation action (`allow`, `warn`, or `block`) for the Android WebView security browser.
+- **Privacy & Redaction:** Raw query parameter values, semicolon path/matrix parameters (e.g., `;jsessionid=...`, `;token=...`), fragments, and embedded userinfo (`user:pass@`) are never logged, never cached, never sent to Gemini, and are redacted in `sanitized_url` (`;[REDACTED]` / `?[REDACTED]`).
+- **Accepted Content Types:** `application/json`
+- **Required Request Fields:**
+  - `url` (`string`, trimmed length `1`–`2048`, must not be blank or contain ASCII control characters, newlines, or Unicode BiDi override characters such as `U+202E`)
+- **Optional Request Fields:**
+  - `include_ai` (`boolean`, default `false`) — when `true` and Gemini is configured, sends **only redacted URL metadata** (scheme, host, port, path segment count, boolean flags, local indicators) with a tight timeout (`6s` max total, `1` retry) and automatic rule-based fallback. Gemini can escalate risk or enrich the explanation, but can never downgrade local deterministic scores or hard-blocked schemes.
+- **Possible Error Status Codes:**
+  - `422` — Missing `url`, blank/whitespace-only `url`, embedded control chars/newlines, or exceeds `2048` characters.
+  - `500` — Unexpected internal error (safe generic message).
+
+### Example Request
+```json
+{
+  "url": "http://paytm-kyc-verify.top/otp?code=123456",
+  "include_ai": false
+}
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`) — `true`
+- `action` (`UrlAction`: `"allow"`, `"warn"`, or `"block"`)
+- `risk_level` (`RiskLevel`)
+- `risk_score` (`integer`, `0`–`100`)
+- `scheme` (`string`) — lowercased scheme (e.g., `"https"`, `"http"`, `"javascript"`)
+- `normalized_host` (`string`) — ASCII/punycode hostname (empty for non-hierarchical schemes)
+- `sanitized_url` (`string`) — normalized URL with userinfo, fragments, and query values redacted
+- `has_query_params` (`boolean`)
+- `suspicious_indicators` (`string[]`)
+- `explanation` (`string`)
+- `recommended_actions` (`string[]`)
+- `analysis_provider` (`AnalysisProvider`: `"rule_based"` or `"gemini"`)
+- `is_fallback` (`boolean`)
+- `cached` (`boolean`) — `true` when served from the bounded in-memory TTL cache
+- `disclaimer` (`string`)
+
+### Example Response (`200 OK`, blocked phishing URL)
+```json
+{
+  "success": true,
+  "action": "block",
+  "risk_level": "critical",
+  "risk_score": 100,
+  "scheme": "http",
+  "normalized_host": "paytm-kyc-verify.top",
+  "sanitized_url": "http://paytm-kyc-verify.top/otp?[REDACTED]",
+  "has_query_params": true,
+  "suspicious_indicators": [
+    "Uses a high-risk or frequently abused top-level domain (.top)",
+    "References a known brand ('paytm') on a non-official domain",
+    "Uses unencrypted HTTP instead of HTTPS",
+    "Contains multiple sensitive account, payment, or urgency-related terms in the URL"
+  ],
+  "explanation": "Static URL analysis found 4 potential risk indicators (score 100/100, critical risk, recommended action: block).",
+  "recommended_actions": [
+    "Confirm the official domain extension of the organization before proceeding.",
+    "Navigate manually to the official website or app instead of trusting this lookalike domain.",
+    "Avoid entering passwords, OTPs, personal data, or payment details on HTTP sites.",
+    "Do not proceed to this link. If you already opened it and shared credentials or money, use Emergency Assistance or call 1930 (India)."
+  ],
+  "analysis_provider": "rule_based",
+  "is_fallback": false,
+  "cached": false,
+  "disclaimer": "Automated analysis is probabilistic and cannot guarantee that a message is safe or fraudulent. Always verify senders, links, and payment requests independently. URL inspection is static and does not fetch or visit the target website."
+}
+```
+
+### Android Client Notes
+- Local emulator base URL: `http://10.0.2.2:8000` (with `uvicorn --host 0.0.0.0` in debug only).
+- Native OkHttp/Retrofit requests do not require browser CORS changes; keep scanning strictly in native Kotlin rather than calling backend APIs from WebView JavaScript.
+- Enforce HTTPS in release builds via Android `network_security_config.xml`.

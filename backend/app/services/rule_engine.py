@@ -24,11 +24,45 @@ class _Rule:
     recommendation: str
 
 
-_SHORT_URL_EXACT = (
-    r"(?:bit\.ly|tinyurl\.com|t\.co|rb\.gy|shorturl\.at|is\.gd|cutt\.ly|"
-    r"goo\.gl|ow\.ly|tiny\.cc|bitly\.com|rebrand\.ly|lnkd\.in|buff\.ly|"
-    r"bl\.ink|short\.io|s\.id|v\.gd|clck\.ru)"
+SHORT_URL_DOMAINS: tuple[str, ...] = (
+    "bit.ly",
+    "tinyurl.com",
+    "t.co",
+    "rb.gy",
+    "shorturl.at",
+    "is.gd",
+    "cutt.ly",
+    "goo.gl",
+    "ow.ly",
+    "tiny.cc",
+    "bitly.com",
+    "rebrand.ly",
+    "lnkd.in",
+    "buff.ly",
+    "bl.ink",
+    "short.io",
+    "s.id",
+    "v.gd",
+    "clck.ru",
 )
+SUSPICIOUS_TLDS: tuple[str, ...] = (
+    "xyz",
+    "top",
+    "tk",
+    "ml",
+    "ga",
+    "cf",
+    "gq",
+    "click",
+    "zip",
+    "shop",
+    "online",
+    "live",
+    "vip",
+)
+
+_SHORT_URL_EXACT = "(?:" + "|".join(re.escape(domain) for domain in SHORT_URL_DOMAINS) + ")"
+_SUSPICIOUS_TLD_PATTERN = "(?:" + "|".join(re.escape(tld) for tld in SUSPICIOUS_TLDS) + ")"
 _SHORT_URL_OCR_PREFIX = (
     r"(?:bit[\s.,:]+ly|tiny\s*url[\s.,:]+com|short\s*url[\s.,:]+at|"
     r"rebrand[\s.,:]+ly|cutt[\s.,:]+ly|rb[\s.,:]+gy|is[\s.,:]+gd|"
@@ -151,7 +185,7 @@ _RULES: tuple[_Rule, ...] = (
             rf"|\b{_SHORT_URL_EXACT}(?:\s*[/\\]\s*\S+|\b)"
             rf"|\b{_SHORT_URL_OCR_PREFIX}(?:\s*[/\\|]\s*[A-Za-z0-9_-]+|l[A-Za-z0-9_-]+)"
             r"|\bhttp\s*[:;]?\s*[/\\lI|]{2}\s*[A-Za-z0-9]\S*"
-            r"|\b[a-z0-9-]+\.(?:xyz|top|tk|ml|ga|cf|gq|click|zip|shop|online|live|vip)\b",
+            rf"|\b[a-z0-9-]+\.{_SUSPICIOUS_TLD_PATTERN}\b",
             re.IGNORECASE,
         ),
         recommendation="Avoid opening shortened, obfuscated, unencrypted (HTTP), IP-based, or unfamiliar links.",

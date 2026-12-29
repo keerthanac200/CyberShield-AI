@@ -6,6 +6,18 @@ from pydantic import BaseModel, Field, field_validator
 
 MAX_MESSAGE_LENGTH = 5000
 MAX_INCIDENT_DETAILS_LENGTH = 2000
+MAX_URL_LENGTH = 2048
+_BIDI_CONTROL_CHARS = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+
+
+class UrlAction(str, Enum):
+    """Recommended browser navigation action returned by URL scanning."""
+
+    ALLOW = "allow"
+    WARN = "warn"
+    BLOCK = "block"
 
 
 class RiskLevel(str, Enum):
@@ -214,6 +226,61 @@ class IncidentHelpRequest(BaseModel):
             return None
         cleaned = value.strip()
         return cleaned or None
+
+
+class UrlAnalysisRequest(BaseModel):
+    """Request payload for real-time Android WebView URL safety analysis."""
+
+    url: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_URL_LENGTH,
+        description="URL candidate to inspect statically without fetching it.",
+    )
+    include_ai: bool = Field(
+        default=False,
+        description=(
+            "When true, optionally escalate redacted URL metadata to Gemini "
+            "with a tight timeout and automatic local-heuristic fallback."
+        ),
+    )
+
+    @field_validator("url")
+    @classmethod
+    def validate_url_input(cls, value: str) -> str:
+        """Trim surrounding whitespace and reject blank or control-character strings."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("URL must not be empty or whitespace only.")
+        if any(ord(ch) < 32 or ord(ch) == 127 or ch in _BIDI_CONTROL_CHARS for ch in cleaned):
+            raise ValueError("URL must not contain control or bidirectional override characters.")
+        return cleaned
+
+
+class UrlAnalysisResponse(BaseModel):
+    """Response payload for static/hybrid URL safety analysis."""
+
+    success: bool = True
+    action: UrlAction
+    risk_level: RiskLevel
+    risk_score: int = Field(..., ge=0, le=100)
+    scheme: str = Field(..., description="Lowercased URL scheme, or empty if missing.")
+    normalized_host: str = Field(
+        ...,
+        description="Normalized ASCII/punycode hostname (empty for non-hierarchical schemes).",
+    )
+    sanitized_url: str = Field(
+        ...,
+        description="Normalized URL with query parameter values and fragments redacted.",
+    )
+    has_query_params: bool = False
+    suspicious_indicators: list[str]
+    explanation: str
+    recommended_actions: list[str]
+    analysis_provider: AnalysisProvider
+    is_fallback: bool = False
+    cached: bool = False
+    disclaimer: str
 
 
 class IncidentHelpResponse(BaseModel):
