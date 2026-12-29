@@ -30,10 +30,10 @@ export default function StatePanel({
                 {Array.from({ length: Math.min(skeletonCount, 3) }).map((_, idx) => (
                   <div
                     key={idx}
-                    className="flex animate-pulse items-center justify-between gap-3 rounded-md border border-[#EEEDE8] bg-[#F8F7F3] px-3.5 py-2.5"
+                    className="flex animate-pulse items-center justify-between gap-3 rounded-lg border border-[#EDF0F5] bg-[#F8F9FB] px-3.5 py-2.5"
                   >
-                    <div className="h-2.5 w-2/3 rounded bg-[#E6E5DF]" />
-                    <div className="h-4 w-14 rounded bg-[#ECE9E1]" />
+                    <div className="h-2.5 w-2/3 rounded bg-[#E5E9F0]" />
+                    <div className="h-4 w-14 rounded bg-[#EDF4FB]" />
                   </div>
                 ))}
               </div>
@@ -50,17 +50,17 @@ export default function StatePanel({
   return (
     <div
       role={isError ? 'alert' : undefined}
-      className={`flex flex-col items-center justify-center rounded-lg border px-6 py-10 text-center ${
+      className={`flex flex-col items-center justify-center rounded-xl border px-6 py-11 text-center ${
         isError
-          ? 'border-[#EFCACA] bg-[#FDF2F2]'
-          : 'border-[#E6E5DF] bg-white'
+          ? 'border-[#E6C2C2] bg-[#FAEDED]/70'
+          : 'border-[#E5E9F0] bg-white'
       }`}
     >
       <div
-        className={`flex h-10 w-10 items-center justify-center rounded-md border ${
+        className={`flex h-11 w-11 items-center justify-center rounded-lg border ${
           isError
-            ? 'border-[#EFCACA] bg-white text-[#A62626]'
-            : 'border-[#E6E5DF] bg-[#F8F7F3] text-[#697586]'
+            ? 'border-[#E6C2C2] bg-white text-[#872B2B]'
+            : 'border-[#E5E9F0] bg-[#F3F5F8] text-[#64748B]'
         }`}
       >
         <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
@@ -69,17 +69,17 @@ export default function StatePanel({
       {isPreviewState && (
         <DemoBadge
           label={isError ? 'Simulated Error State' : 'Simulated Empty State'}
-          tone={isError ? 'amber' : 'slate'}
+          tone={isError ? 'red' : 'slate'}
           className="mt-3"
         />
       )}
 
-      <h3 className={`mt-3 text-sm font-semibold ${isError ? 'text-[#7A1E1E]' : 'text-[#202938]'}`}>
+      <h3 className={`mt-3.5 text-sm font-semibold ${isError ? 'text-[#7A2727]' : 'text-[#1E2430]'}`}>
         {title || (isError ? 'Unable to load content' : 'No items to display')}
       </h3>
 
       {description && (
-        <p className={`mt-1 max-w-md text-xs leading-relaxed ${isError ? 'text-[#8F3535]' : 'text-[#697586]'}`}>
+        <p className={`mt-1 max-w-md text-xs leading-relaxed ${isError ? 'text-[#8C4343]' : 'text-[#64748B]'}`}>
           {description}
         </p>
       )}
@@ -88,7 +88,7 @@ export default function StatePanel({
         <button
           type="button"
           onClick={onAction}
-          className="cs-btn-secondary mt-4 h-8 px-3 text-xs"
+          className="cs-btn-secondary mt-4 h-9 px-3.5 text-xs"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{actionLabel}</span>

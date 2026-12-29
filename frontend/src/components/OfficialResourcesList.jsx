@@ -18,7 +18,7 @@ export default function OfficialResourcesList({
   if (!Array.isArray(resources) || resources.length === 0) {
     if (!emptyText) return null;
     return (
-      <div className="rounded-md border border-[#E6E5DF] bg-[#F8F7F3] px-4 py-3 text-xs text-[#697586]">
+      <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-4 py-3 text-xs text-[#64748B]">
         {emptyText}
       </div>
     );
@@ -27,12 +27,12 @@ export default function OfficialResourcesList({
   return (
     <div className="space-y-2.5">
       {heading && (
-        <h4 className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
+        <h4 className="text-[11px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
           {heading}
         </h4>
       )}
 
-      <div className="divide-y divide-[#EEEDE8] overflow-hidden rounded-md border border-[#E6E5DF] bg-white">
+      <div className="divide-y divide-[#EDF0F5] overflow-hidden rounded-xl border border-[#E5E9F0] bg-white">
         {resources.map((resource, idx) => {
           const isHelpline = resource.resource_type === 'helpline';
           const isPortal = resource.resource_type === 'portal';
@@ -45,20 +45,22 @@ export default function OfficialResourcesList({
           return (
             <article
               key={`${resource.name}-${resource.value}-${idx}`}
-              className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-3 p-4 transition-colors hover:bg-[#F8F9FB] sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  {isHelpline ? (
-                    <PhoneCall className="h-4 w-4 shrink-0 text-[#315E91]" aria-hidden="true" />
-                  ) : (
-                    <Globe className="h-4 w-4 shrink-0 text-[#315E91]" aria-hidden="true" />
-                  )}
-                  <span className="text-[13.5px] font-semibold text-[#202938]">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
+                    {isHelpline ? (
+                      <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="text-[13.5px] font-semibold text-[#1E2430]">
                     {resource.name}
                   </span>
                   {resource.verified && (
-                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[#C5E0D0] bg-[#F1F8F4] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D6B48]">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#CBE3D7] bg-[#F0F7F4] px-1.5 py-0.5 text-[10.5px] font-medium text-[#246348]">
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       Verified
                     </span>
@@ -66,12 +68,12 @@ export default function OfficialResourcesList({
                 </div>
 
                 {resource.description && (
-                  <p className="text-xs leading-relaxed text-[#697586]">
+                  <p className="text-xs leading-relaxed text-[#64748B]">
                     {resource.description}
                   </p>
                 )}
 
-                <p className="font-mono text-xs font-medium text-[#315E91] break-all">
+                <p className="break-all font-mono text-xs font-medium text-[#2E5E96]">
                   {resource.value}
                 </p>
               </div>
@@ -80,7 +82,7 @@ export default function OfficialResourcesList({
                 {safeTel && (
                   <a
                     href={safeTel}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#C5E0D0] bg-[#F1F8F4] px-3 text-xs font-semibold text-[#1D6B48] transition-colors hover:bg-[#E2F2E8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2A855C]/40"
+                    className="cs-btn-primary h-8.5 px-3.5 text-xs"
                   >
                     <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Call {resource.value}</span>
@@ -92,7 +94,7 @@ export default function OfficialResourcesList({
                     href={resource.value}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="cs-btn-secondary h-8 px-3 text-xs"
+                    className="cs-btn-secondary h-8.5 px-3.5 text-xs"
                   >
                     <span>Open portal</span>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

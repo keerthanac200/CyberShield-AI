@@ -172,34 +172,34 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          className={`flex flex-col items-center justify-center rounded-md border border-dashed px-6 py-8 text-center transition-colors ${
+          className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-9 text-center transition-colors ${
             isDragging
-              ? 'border-[#315E91] bg-[#EEF3F9]'
+              ? 'border-[#2E5E96] bg-[#EDF4FB]'
               : validationMessage
-                ? 'border-[#EFCACA] bg-[#FDF2F2]/60'
-                : 'border-[#D4D2C9] bg-[#F8F7F3] hover:border-[#315E91]/60 hover:bg-[#F3F1EB]'
+                ? 'border-[#E6C2C2] bg-[#FAEDED]/60'
+                : 'border-[#CBD3DE] bg-[#F8F9FB] hover:border-[#6B97C7] hover:bg-[#F3F5F8]'
           }`}
         >
-          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#C9D8E8] bg-white text-[#315E91]">
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#D2E2F2] bg-white text-[#2E5E96]">
             <ImageUp className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
           </div>
 
-          <p className="mt-3 text-[13.5px] font-semibold text-[#202938]">
+          <p className="mt-3 text-[14px] font-semibold text-[#1E2430]">
             {isDragging ? 'Drop screenshot here' : 'Drop a suspicious screenshot to scan'}
           </p>
-          <p className="mt-1 text-xs text-[#697586]">
-            Accepts <span className="font-mono text-[#4B5565]">.jpg</span>,{' '}
-            <span className="font-mono text-[#4B5565]">.jpeg</span>, and{' '}
-            <span className="font-mono text-[#4B5565]">.png</span> images up to 5 MB
+          <p className="mt-1 text-xs text-[#64748B]">
+            Accepts <span className="font-mono text-[#334155]">.jpg</span>,{' '}
+            <span className="font-mono text-[#334155]">.jpeg</span>, and{' '}
+            <span className="font-mono text-[#334155]">.png</span> images up to 5 MB
           </p>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isLoading}
-            className="cs-btn-secondary mt-4 h-8 px-3.5 text-xs"
+            className="cs-btn-secondary mt-4 h-9 px-4 text-xs"
           >
-            <FileImage className="h-3.5 w-3.5 text-[#315E91]" aria-hidden="true" />
+            <FileImage className="h-3.5 w-3.5 text-[#2E5E96]" aria-hidden="true" />
             <span>{selectedFile ? 'Choose a different image' : 'Browse files'}</span>
           </button>
         </div>
@@ -208,7 +208,7 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
         {validationMessage && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-[#EFCACA] bg-[#FDF2F2] px-3.5 py-2.5 text-xs text-[#A62626]"
+            className="flex items-start gap-2 rounded-lg border border-[#E6C2C2] bg-[#FAEDED] px-3.5 py-2.5 text-xs text-[#872B2B]"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{validationMessage}</span>
@@ -217,22 +217,22 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
 
         {/* Selected file preview bar */}
         {selectedFile && (
-          <div className="flex flex-col gap-4 rounded-md border border-[#E6E5DF] bg-[#F8F7F3] p-3.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-4 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5 sm:flex-row sm:items-center">
             {previewUrl && (
               <img
                 src={previewUrl}
                 alt={`Preview of ${selectedFile.name}`}
-                className="h-20 w-20 shrink-0 rounded-[4px] border border-[#E6E5DF] bg-white object-cover"
+                className="h-20 w-20 shrink-0 rounded-lg border border-[#E5E9F0] bg-white object-cover"
               />
             )}
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="truncate text-[13px] font-semibold text-[#202938]">
+              <p className="truncate text-[13px] font-semibold text-[#1E2430]">
                 {selectedFile.name}
               </p>
-              <p className="font-mono text-[11px] text-[#697586]">
+              <p className="font-mono text-[11px] text-[#64748B]">
                 {selectedFile.type || 'image'} &middot; {formatBytes(selectedFile.size)}
               </p>
-              <p className="text-[11px] font-medium text-[#1D6B48]">
+              <p className="text-[11px] font-medium text-[#246348]">
                 File validated &mdash; ready for OCR &amp; analysis
               </p>
             </div>
@@ -250,7 +250,7 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
                 type="button"
                 onClick={() => handleReset()}
                 disabled={isLoading}
-                className="cs-btn-secondary h-9 px-3 text-[13px]"
+                className="cs-btn-secondary h-9 px-3.5 text-[13px]"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Remove</span>
@@ -259,8 +259,8 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
           </div>
         )}
 
-        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3 py-2 text-[11.5px] leading-relaxed text-[#6B4A0E]">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#475569]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
           <span>
             Privacy notice: Crop or blur passwords, OTPs, PINs, CVVs, or full card numbers
             before uploading any screenshot.
@@ -293,12 +293,12 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
       {!isLoading && !error && result && (
         <div className="space-y-5">
           <div className="cs-card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E5DF] bg-[#F3F1EB]/70 px-4 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E9F0] bg-[#F3F5F8] px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-[#202938]">
+                <span className="text-xs font-semibold text-[#1E2430]">
                   Extracted OCR Text
                 </span>
-                <span className="font-mono text-[11px] text-[#697586]">
+                <span className="font-mono text-[11px] text-[#64748B]">
                   {result.filename} &middot; {result.content_type} &middot;{' '}
                   {formatBytes(result.file_size_bytes)}
                 </span>
@@ -309,11 +309,11 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
                   <button
                     type="button"
                     onClick={handleCopyExtracted}
-                    className="cs-btn-secondary h-7 px-2.5 text-[11px]"
+                    className="cs-btn-secondary h-7.5 px-2.5 text-[11px]"
                   >
                     {copiedText ? (
                       <>
-                        <Check className="h-3 w-3 text-[#1D6B48]" aria-hidden="true" />
+                        <Check className="h-3 w-3 text-[#246348]" aria-hidden="true" />
                         <span>Copied</span>
                       </>
                     ) : (
@@ -327,7 +327,7 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
                     <button
                       type="button"
                       onClick={() => onSwitchToMessageAnalyzer(result.extracted_text || '')}
-                      className="cs-btn-secondary h-7 px-2.5 text-[11px]"
+                      className="cs-btn-secondary h-7.5 px-2.5 text-[11px]"
                     >
                       Send to Message Analyzer
                     </button>
@@ -338,11 +338,11 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
 
             <div className="p-4">
               {result.extracted_text ? (
-                <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[#E6E5DF] bg-[#F8F7F3] p-3.5 font-mono text-xs leading-relaxed text-[#202938]">
+                <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5 font-mono text-xs leading-relaxed text-[#1E2430]">
                   {result.extracted_text}
                 </pre>
               ) : (
-                <p className="rounded-md border border-[#EAD9AE] bg-[#FCF8EC] p-3 text-xs text-[#6B4A0E]">
+                <p className="rounded-lg border border-[#EBD9AE] bg-[#FDF8EC] p-3 text-xs text-[#715312]">
                   No readable text was extracted from this image. Automated scam scoring was
                   skipped &mdash; do not treat this screenshot as safe.
                 </p>

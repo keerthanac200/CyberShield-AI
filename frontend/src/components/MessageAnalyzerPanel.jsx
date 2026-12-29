@@ -88,23 +88,23 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* Input column */}
       <form onSubmit={handleSubmit} className="cs-card flex flex-col gap-4 p-5 lg:col-span-5">
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex items-baseline justify-between gap-2">
             <label
               htmlFor="scam-message-input"
-              className="text-[13.5px] font-semibold text-[#202938]"
+              className="text-[14px] font-semibold text-[#1E2430]"
             >
               Suspicious Message
             </label>
             <span
               className={`font-mono text-[11px] tabular-nums ${
-                overLimit ? 'font-semibold text-[#A62626]' : 'text-[#697586]'
+                overLimit ? 'font-semibold text-[#872B2B]' : 'text-[#64748B]'
               }`}
             >
               {charCount.toLocaleString()} / {VALIDATION_LIMITS.messageMaxLength.toLocaleString()}
             </span>
           </div>
-          <p className="text-xs text-[#697586]">
+          <p className="text-xs text-[#64748B]">
             Paste an SMS, WhatsApp text, email body, job offer, or suspicious link to evaluate it.
           </p>
         </div>
@@ -122,8 +122,8 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
           disabled={isLoading}
         />
 
-        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3 py-2 text-[11.5px] leading-relaxed text-[#6B4A0E]">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3 py-2 text-[11.5px] leading-relaxed text-[#475569]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
           <span>
             Privacy notice: Never paste passwords, OTPs, PINs, CVVs, or full card numbers.
           </span>
@@ -143,7 +143,7 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
             type="button"
             onClick={handleReset}
             disabled={isLoading && !message}
-            className="cs-btn-secondary h-9 px-3 text-[13px]"
+            className="cs-btn-secondary h-9 px-3.5 text-[13px]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Clear</span>
@@ -158,7 +158,7 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
             variant="panel"
             label="Analyzing message..."
             description="Evaluating text for scam indicators with the CyberShield AI backend. If the server is waking from idle, this may take a few extra seconds."
-            className="min-h-[300px]"
+            className="min-h-[320px]"
           />
         )}
 
@@ -176,22 +176,22 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
 
         {!isLoading && !error && !result && (
           <div className="cs-card flex h-full flex-col justify-center p-6 sm:p-7">
-            <p className="text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+            <p className="text-[11px] font-semibold tracking-[0.05em] text-[#2E5E96] uppercase">
               Ready to Analyze
             </p>
-            <h3 className="mt-1 text-base font-semibold text-[#202938]">
+            <h3 className="mt-1.5 text-[17px] font-semibold text-[#1E2430]">
               Plain-language scam assessment
             </h3>
-            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-[#697586]">
+            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-[#64748B]">
               Results appear here once you submit a message. Our analyzer highlights red flags
               clearly so both technical and non-technical users can decide safely.
             </p>
 
-            <ul className="mt-5 space-y-2.5 border-t border-[#EEEDE8] pt-4">
+            <ul className="mt-5 space-y-2.5 border-t border-[#EDF0F5] pt-4">
               {CHECK_POINTS.map((point) => (
-                <li key={point} className="flex items-start gap-2.5 text-[13px] text-[#4B5565]">
+                <li key={point} className="flex items-start gap-2.5 text-[13px] text-[#334155]">
                   <CheckCircle2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#315E91]"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#2E5E96]"
                     strokeWidth={1.85}
                     aria-hidden="true"
                   />

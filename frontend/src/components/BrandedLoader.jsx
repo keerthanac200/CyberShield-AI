@@ -1,8 +1,8 @@
 import CyberShieldLogo from './CyberShieldLogo.jsx';
 
 const SPINNER_CONFIG = {
-  fullscreen: { size: 42, stroke: 2.8, radius: 18 },
-  panel: { size: 36, stroke: 2.6, radius: 15 },
+  fullscreen: { size: 40, stroke: 2.6, radius: 17 },
+  panel: { size: 34, stroke: 2.5, radius: 14 },
   inline: { size: 18, stroke: 2.2, radius: 7.2 },
 };
 
@@ -25,7 +25,7 @@ function ProgressRing({ variant = 'panel' }) {
         cy={center}
         r={cfg.radius}
         fill="none"
-        stroke="#E2E5E9"
+        stroke="#E5E9F0"
         strokeWidth={cfg.stroke}
       />
       <circle
@@ -33,7 +33,7 @@ function ProgressRing({ variant = 'panel' }) {
         cy={center}
         r={cfg.radius}
         fill="none"
-        stroke="#1563B1"
+        stroke="#2E5E96"
         strokeWidth={cfg.stroke}
         strokeLinecap="round"
         strokeDasharray={`${arcLength} ${circumference - arcLength}`}
@@ -42,11 +42,6 @@ function ProgressRing({ variant = 'panel' }) {
   );
 }
 
-/**
- * Unified branded loading indicator for CyberShield AI.
- * Composition mirrors the approved reference: centered pulsing logo on top,
- * heading & subtitle in the middle, subtle rotating circular ring beneath.
- */
 export default function BrandedLoader({
   variant = 'panel',
   title = 'CyberShield AI',
@@ -62,7 +57,7 @@ export default function BrandedLoader({
       <span
         role="status"
         aria-live="polite"
-        className={`inline-flex items-center gap-2 text-xs font-medium text-[#1563B1] ${className}`}
+        className={`inline-flex items-center gap-2 text-xs font-medium text-[#2E5E96] ${className}`}
       >
         <ProgressRing variant="inline" />
         <span>{label}</span>
@@ -75,28 +70,28 @@ export default function BrandedLoader({
       <div
         role="status"
         aria-live="polite"
-        className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F8F7F3] px-6 text-center transition-opacity duration-300 ease-out ${className}`}
+        className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F8F9FB] px-6 text-center transition-opacity duration-300 ease-out ${className}`}
       >
-        <div className="cs-shield-pulse">
-          <CyberShieldLogo size={92} decorative />
+        <div className="cs-shield-pulse rounded-2xl border border-[#E5E9F0] bg-white p-5 shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
+          <CyberShieldLogo size={80} decorative />
         </div>
 
-        <div className="mt-5 space-y-1.5">
-          <p className="text-[24px] font-bold tracking-[-0.025em] text-[#0A2240]">
+        <div className="mt-5 space-y-1">
+          <p className="text-[24px] font-bold tracking-[-0.025em] text-[#1E2430]">
             {title.includes('AI') ? (
               <>
                 {title.replace(/\s*AI$/, '')}{' '}
-                <span className="text-[#1563B1]">AI</span>
+                <span className="text-[#2E5E96]">AI</span>
               </>
             ) : (
               title
             )}
           </p>
-          <p className="text-[13.5px] text-[#697586]">{label}</p>
+          <p className="text-[13.5px] text-[#64748B]">{label}</p>
         </div>
 
         {description && (
-          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#8892A2]">
+          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#94A3B8]">
             {description}
           </p>
         )}
@@ -110,28 +105,27 @@ export default function BrandedLoader({
     );
   }
 
-  // Default: 'panel' variant for Message Analyzer, Screenshot Scanner & async panels
   return (
     <div
       role="status"
       aria-live="polite"
       className={`cs-card flex flex-col items-center justify-center px-6 py-10 text-center ${className}`}
     >
-      <div className="cs-shield-pulse">
-        <CyberShieldLogo size={68} decorative />
+      <div className="cs-shield-pulse rounded-xl border border-[#E5E9F0] bg-[#F8F9FB] p-3">
+        <CyberShieldLogo size={54} decorative />
       </div>
 
       <div className="mt-4 space-y-1">
         {showWordmark && (
-          <p className="text-[11px] font-semibold tracking-wide text-[#1563B1] uppercase">
+          <p className="text-[11px] font-semibold tracking-wide text-[#2E5E96] uppercase">
             CyberShield AI
           </p>
         )}
-        <p className="text-[15px] font-semibold tracking-[-0.015em] text-[#0A2240]">
+        <p className="text-[14.5px] font-semibold tracking-[-0.01em] text-[#1E2430]">
           {label}
         </p>
         {description && (
-          <p className="mx-auto max-w-md text-xs leading-relaxed text-[#697586]">
+          <p className="mx-auto max-w-md text-xs leading-relaxed text-[#64748B]">
             {description}
           </p>
         )}

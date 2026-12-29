@@ -38,7 +38,7 @@ export default function MainLayout() {
   return (
     <div
       data-reduced-motion={settings.reducedMotion ? 'true' : 'false'}
-      className="min-h-screen bg-[#F8F7F3] text-[#202938]"
+      className="min-h-screen bg-[#F8F9FB] text-[#1E2430]"
     >
       <Sidebar
         isOpen={isSidebarOpen}
@@ -49,7 +49,7 @@ export default function MainLayout() {
 
       <div
         className={`flex min-h-screen flex-col transition-[padding] duration-200 ease-out ${
-          isCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
+          isCollapsed ? 'lg:pl-[70px]' : 'lg:pl-[250px]'
         }`}
       >
         <Topbar
@@ -60,15 +60,15 @@ export default function MainLayout() {
           onOpenSidebar={() => setIsSidebarOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
+        <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
           <Outlet context={{ searchQuery, setSearchQuery }} />
         </main>
 
-        <footer className="border-t border-[#E6E5DF] bg-[#F3F1EB]/70 px-4 py-3.5 sm:px-6 lg:px-8">
-          <div className="mx-auto flex max-w-[1440px] flex-col items-start justify-between gap-1.5 text-xs text-[#697586] sm:flex-row sm:items-center">
-            <p className="font-medium text-[#4B5565]">CyberShield AI</p>
+        <footer className="border-t border-[#E5E9F0] bg-white px-4 py-3.5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-[1380px] flex-col items-start justify-between gap-1 text-xs text-[#64748B] sm:flex-row sm:items-center">
+            <p className="font-medium text-[#334155]">CyberShield AI</p>
             <p>
-              Live message, screenshot &amp; emergency APIs &middot; Overview metrics, threat queue &amp; reports are sample data
+              Message analysis, screenshot OCR, saved reports &amp; verified emergency guidance
             </p>
           </div>
         </footer>

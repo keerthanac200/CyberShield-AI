@@ -3,12 +3,6 @@ import { useBackendHealth } from '../hooks/useBackendHealth.js';
 import { useLocalSettings } from '../hooks/useLocalSettings.js';
 import BrandedLoader from './BrandedLoader.jsx';
 
-/**
- * Full-screen initial branded loader tied directly to the first live
- * `/health` check. No artificial delay is introduced: it begins fading out
- * immediately once initialization resolves (success or failure) and never
- * re-appears on manual re-checks.
- */
 export default function InitialLoaderOverlay() {
   const { status, lastChecked } = useBackendHealth();
   const { settings } = useLocalSettings();
@@ -18,14 +12,12 @@ export default function InitialLoaderOverlay() {
 
   const isInitialPending = status === 'checking' && lastChecked === null && !dismissed;
 
-  // Offer a non-blocking escape link only if the backend takes >3.5s (e.g. cold start)
   useEffect(() => {
     if (!isInitialPending) return undefined;
     const timer = window.setTimeout(() => setShowContinueLink(true), 3500);
     return () => window.clearTimeout(timer);
   }, [isInitialPending]);
 
-  // Unmount cleanly after fade-out transition (or immediately if reduced motion)
   useEffect(() => {
     if (isInitialPending) return undefined;
     const prefersReduced =
@@ -38,7 +30,7 @@ export default function InitialLoaderOverlay() {
       return undefined;
     }
 
-    const timer = window.setTimeout(() => setMounted(false), 320);
+    const timer = window.setTimeout(() => setMounted(false), 300);
     return () => window.clearTimeout(timer);
   }, [isInitialPending, settings.reducedMotion]);
 
@@ -58,7 +50,7 @@ export default function InitialLoaderOverlay() {
             <button
               type="button"
               onClick={() => setDismissed(true)}
-              className="text-xs font-medium text-[#315E91] underline underline-offset-4 transition-colors hover:text-[#264B76] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40"
+              className="text-xs font-medium text-[#2E5E96] underline underline-offset-4 transition-colors hover:text-[#1D3E66] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
             >
               Enter workspace while backend wakes up
             </button>

@@ -28,10 +28,10 @@ function ToggleRow({ id, label, description, checked, onChange }) {
   return (
     <div className="flex items-start justify-between gap-4 py-4">
       <div className="space-y-0.5">
-        <label htmlFor={id} className="block text-[13.5px] font-medium text-[#202938]">
+        <label htmlFor={id} className="block text-[13.5px] font-medium text-[#1E2430]">
           {label}
         </label>
-        <p className="text-xs leading-relaxed text-[#697586]">{description}</p>
+        <p className="text-xs leading-relaxed text-[#64748B]">{description}</p>
       </div>
       <button
         id={id}
@@ -39,14 +39,14 @@ function ToggleRow({ id, label, description, checked, onChange }) {
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
+        className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30 ${
           checked
-            ? 'border-[#315E91] bg-[#315E91]'
-            : 'border-[#C4C1B6] bg-[#ECE9E1]'
+            ? 'border-[#2E5E96] bg-[#2E5E96]'
+            : 'border-[#CBD3DE] bg-[#E5E9F0]'
         }`}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_2px_rgba(32,41,56,0.18)] transition-transform ${
+          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
             checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
           }`}
         />
@@ -117,11 +117,10 @@ export default function SettingsPage() {
       />
 
       <form onSubmit={handleSave} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Section navigation */}
         <aside className="lg:col-span-3">
           <nav
             aria-label="Settings sections"
-            className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:space-y-0.5 lg:overflow-visible lg:pb-0"
+            className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:space-y-0.5 lg:overflow-visible lg:pb-0"
           >
             {SECTIONS.map((section) => {
               const Icon = section.icon;
@@ -131,14 +130,14 @@ export default function SettingsPage() {
                   key={section.id}
                   type="button"
                   onClick={() => setActiveSection(section.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
+                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30 ${
                     active
-                      ? 'bg-[#EEF3F9] text-[#315E91]'
-                      : 'text-[#4B5565] hover:bg-[#F3F1EB] hover:text-[#202938]'
+                      ? 'bg-[#EDF4FB] text-[#2E5E96]'
+                      : 'text-[#475569] hover:bg-[#F3F5F8] hover:text-[#1E2430]'
                   }`}
                 >
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${active ? 'text-[#315E91]' : 'text-[#697586]'}`}
+                    className={`h-4 w-4 shrink-0 ${active ? 'text-[#2E5E96]' : 'text-[#64748B]'}`}
                     strokeWidth={active ? 2 : 1.75}
                     aria-hidden="true"
                   />
@@ -149,12 +148,11 @@ export default function SettingsPage() {
           </nav>
         </aside>
 
-        {/* Active form panel */}
         <div className="space-y-4 lg:col-span-9">
           {validationError && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-md border border-[#EFCACA] bg-[#FDF2F2] px-3.5 py-2.5 text-xs font-medium text-[#A62626]"
+              className="flex items-center gap-2 rounded-lg border border-[#E6C2C2] bg-[#FAEDED] px-3.5 py-2.5 text-xs font-medium text-[#872B2B]"
             >
               <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{validationError}</span>
@@ -164,7 +162,7 @@ export default function SettingsPage() {
           {saveMessage && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-md border border-[#C5E0D0] bg-[#F1F8F4] px-3.5 py-2.5 text-xs font-medium text-[#1D6B48]"
+              className="flex items-center gap-2 rounded-lg border border-[#CBE3D7] bg-[#F0F7F4] px-3.5 py-2.5 text-xs font-medium text-[#246348]"
             >
               <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{saveMessage}</span>
@@ -175,12 +173,12 @@ export default function SettingsPage() {
             <div className="p-5 sm:p-6">
               {activeSection === 'profile' && (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEEDE8] pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] pb-4">
                     <div>
-                      <h3 className="text-[15px] font-semibold text-[#202938]">
+                      <h3 className="text-[15px] font-semibold text-[#1E2430]">
                         Profile &amp; Display
                       </h3>
-                      <p className="mt-0.5 text-xs text-[#697586]">
+                      <p className="mt-0.5 text-xs text-[#64748B]">
                         Synced across the Dashboard greeting and Topbar profile badge.
                       </p>
                     </div>
@@ -191,7 +189,7 @@ export default function SettingsPage() {
                     <div className="space-y-1.5">
                       <label
                         htmlFor="display-name"
-                        className="block text-[12.5px] font-medium text-[#202938]"
+                        className="block text-[12.5px] font-medium text-[#1E2430]"
                       >
                         Display Name
                       </label>
@@ -207,7 +205,7 @@ export default function SettingsPage() {
                     <div className="space-y-1.5">
                       <label
                         htmlFor="role-label"
-                        className="block text-[12.5px] font-medium text-[#202938]"
+                        className="block text-[12.5px] font-medium text-[#1E2430]"
                       >
                         Role
                       </label>
@@ -223,9 +221,9 @@ export default function SettingsPage() {
                     <div className="space-y-1.5">
                       <label
                         htmlFor="email-placeholder"
-                        className="block text-[12.5px] font-medium text-[#202938]"
+                        className="block text-[12.5px] font-medium text-[#1E2430]"
                       >
-                        Email <span className="font-normal text-[#697586]">(placeholder)</span>
+                        Email <span className="font-normal text-[#64748B]">(placeholder)</span>
                       </label>
                       <input
                         id="email-placeholder"
@@ -239,7 +237,7 @@ export default function SettingsPage() {
                     <div className="space-y-1.5">
                       <label
                         htmlFor="timezone"
-                        className="block text-[12.5px] font-medium text-[#202938]"
+                        className="block text-[12.5px] font-medium text-[#1E2430]"
                       >
                         Display Timezone
                       </label>
@@ -261,19 +259,19 @@ export default function SettingsPage() {
 
               {activeSection === 'notifications' && (
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEEDE8] pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] pb-4">
                     <div>
-                      <h3 className="text-[15px] font-semibold text-[#202938]">
+                      <h3 className="text-[15px] font-semibold text-[#1E2430]">
                         Notification Preferences
                       </h3>
-                      <p className="mt-0.5 text-xs text-[#697586]">
+                      <p className="mt-0.5 text-xs text-[#64748B]">
                         Local preview toggles for future alert delivery. No emails or push alerts are sent.
                       </p>
                     </div>
                     <DemoBadge label="Local Controls" tone="blue" />
                   </div>
 
-                  <div className="divide-y divide-[#EEEDE8]">
+                  <div className="divide-y divide-[#EDF0F5]">
                     <ToggleRow
                       id="notify-critical"
                       label="Critical severity alerts"
@@ -308,12 +306,12 @@ export default function SettingsPage() {
 
               {activeSection === 'preferences' && (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEEDE8] pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] pb-4">
                     <div>
-                      <h3 className="text-[15px] font-semibold text-[#202938]">
+                      <h3 className="text-[15px] font-semibold text-[#1E2430]">
                         Dashboard Preferences
                       </h3>
-                      <p className="mt-0.5 text-xs text-[#697586]">
+                      <p className="mt-0.5 text-xs text-[#64748B]">
                         Configure default layout options stored locally in your browser.
                       </p>
                     </div>
@@ -322,10 +320,10 @@ export default function SettingsPage() {
 
                   <div className="grid gap-5 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <span className="block text-[12.5px] font-medium text-[#202938]">
+                      <span className="block text-[12.5px] font-medium text-[#1E2430]">
                         Default Chart Window
                       </span>
-                      <div className="inline-flex w-full rounded-md border border-[#E6E5DF] bg-[#F3F1EB] p-0.5">
+                      <div className="inline-flex w-full rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] p-0.5">
                         {[
                           { key: '24h', label: '24H' },
                           { key: '7d', label: '7D' },
@@ -336,10 +334,10 @@ export default function SettingsPage() {
                             type="button"
                             onClick={() => updateField('defaultRange', item.key)}
                             aria-pressed={draft.defaultRange === item.key}
-                            className={`flex-1 rounded-[5px] py-1.5 text-xs font-medium transition-colors ${
+                            className={`flex-1 rounded-md py-1.5 text-xs font-medium transition-colors ${
                               draft.defaultRange === item.key
-                                ? 'bg-white text-[#202938] shadow-[0_1px_2px_rgba(32,41,56,0.08)]'
-                                : 'text-[#697586] hover:text-[#202938]'
+                                ? 'bg-white text-[#1E2430] shadow-xs'
+                                : 'text-[#64748B] hover:text-[#1E2430]'
                             }`}
                           >
                             {item.label}
@@ -349,20 +347,20 @@ export default function SettingsPage() {
                     </div>
 
                     <div className="space-y-2">
-                      <span className="block text-[12.5px] font-medium text-[#202938]">
+                      <span className="block text-[12.5px] font-medium text-[#1E2430]">
                         Table Density Preference
                       </span>
-                      <div className="inline-flex w-full rounded-md border border-[#E6E5DF] bg-[#F3F1EB] p-0.5">
+                      <div className="inline-flex w-full rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] p-0.5">
                         {['comfortable', 'compact'].map((density) => (
                           <button
                             key={density}
                             type="button"
                             onClick={() => updateField('tableDensity', density)}
                             aria-pressed={draft.tableDensity === density}
-                            className={`flex-1 rounded-[5px] py-1.5 text-xs font-medium capitalize transition-colors ${
+                            className={`flex-1 rounded-md py-1.5 text-xs font-medium capitalize transition-colors ${
                               draft.tableDensity === density
-                                ? 'bg-white text-[#202938] shadow-[0_1px_2px_rgba(32,41,56,0.08)]'
-                                : 'text-[#697586] hover:text-[#202938]'
+                                ? 'bg-white text-[#1E2430] shadow-xs'
+                                : 'text-[#64748B] hover:text-[#1E2430]'
                             }`}
                           >
                             {density}
@@ -372,7 +370,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="divide-y divide-[#EEEDE8] border-t border-[#EEEDE8]">
+                  <div className="divide-y divide-[#EDF0F5] border-t border-[#EDF0F5]">
                     <ToggleRow
                       id="auto-expand"
                       label="Auto-expand critical alert rows"
@@ -383,7 +381,7 @@ export default function SettingsPage() {
                     <ToggleRow
                       id="reduced-motion"
                       label="Prefer reduced motion"
-                      description="Preference flag for minimizing UI transitions."
+                      description="Minimize UI animations and transitions across the workspace."
                       checked={draft.reducedMotion}
                       onChange={(val) => updateField('reducedMotion', val)}
                     />
@@ -393,31 +391,31 @@ export default function SettingsPage() {
 
               {activeSection === 'data' && (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEEDE8] pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] pb-4">
                     <div>
-                      <h3 className="text-[15px] font-semibold text-[#202938]">
+                      <h3 className="text-[15px] font-semibold text-[#1E2430]">
                         Data &amp; Environment
                       </h3>
-                      <p className="mt-0.5 text-xs text-[#697586]">
-                        Live backend connectivity diagnostics and telemetry source transparency.
+                      <p className="mt-0.5 text-xs text-[#64748B]">
+                        Live backend connectivity diagnostics and API status transparency.
                       </p>
                     </div>
                     <DemoBadge label="Diagnostics" tone="slate" />
                   </div>
 
-                  <div className="divide-y divide-[#EEEDE8] overflow-hidden rounded-md border border-[#E6E5DF]">
+                  <div className="divide-y divide-[#EDF0F5] overflow-hidden rounded-lg border border-[#E5E9F0]">
                     <div className="flex flex-col gap-3 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0 space-y-1">
-                        <p className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
+                        <p className="text-[11px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
                           Backend Connection
                         </p>
                         <p
                           className={`text-sm font-semibold ${
                             status === 'online'
-                              ? 'text-[#1D6B48]'
+                              ? 'text-[#246348]'
                               : status === 'checking'
-                                ? 'text-[#8C6214]'
-                                : 'text-[#A62626]'
+                                ? 'text-[#826016]'
+                                : 'text-[#872B2B]'
                           }`}
                         >
                           {status === 'online'
@@ -426,15 +424,15 @@ export default function SettingsPage() {
                               ? 'Checking /health...'
                               : 'Unavailable'}
                         </p>
-                        <p className="break-all font-mono text-[11px] text-[#697586]">
+                        <p className="break-all font-mono text-[11px] text-[#64748B]">
                           {apiBaseUrl}
                         </p>
                         {status === 'online' && data ? (
-                          <p className="text-xs text-[#4B5565]">
+                          <p className="text-xs text-[#475569]">
                             AI provider: {data.ai_provider_configured ? 'Gemini configured' : 'Rule-based fallback'} &middot; OCR: {data.ocr_initialized ? 'Initialized' : 'Lazy-load'}
                           </p>
                         ) : error ? (
-                          <p className="text-xs text-[#A62626]">{error}</p>
+                          <p className="text-xs text-[#872B2B]">{error}</p>
                         ) : null}
                       </div>
 
@@ -442,7 +440,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={refresh}
                         disabled={status === 'checking'}
-                        className="cs-btn-secondary h-8 w-fit shrink-0 px-3 text-xs"
+                        className="cs-btn-secondary h-8.5 w-fit shrink-0 px-3.5 text-xs"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${status === 'checking' ? 'animate-spin' : ''}`}
@@ -452,15 +450,15 @@ export default function SettingsPage() {
                       </button>
                     </div>
 
-                    <div className="bg-[#F8F7F3] p-4 space-y-1">
-                      <p className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
+                    <div className="space-y-1 bg-[#F8F9FB] p-4">
+                      <p className="text-[11px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
                         Telemetry Source
                       </p>
-                      <p className="text-sm font-semibold text-[#8C6214]">
-                        Mixed: Live APIs + Static Demo Data
+                      <p className="text-sm font-semibold text-[#2E5E96]">
+                        Live Backend APIs Connected
                       </p>
-                      <p className="text-xs leading-relaxed text-[#4B5565]">
-                        Message analysis, screenshot OCR, emergency guidance, and incident recovery call the live backend. Dashboard KPIs, charts, alert queues, posture domains, and report entries remain static demo data.
+                      <p className="text-xs leading-relaxed text-[#475569]">
+                        Dashboard status, recent reports, Message Analysis, Screenshot OCR, Reports management, Emergency Guidance, and Incident Recovery all connect directly to the live backend. Only the optional Threat Detection preview route contains static sample entries.
                       </p>
                     </div>
                   </div>
@@ -468,7 +466,7 @@ export default function SettingsPage() {
                   <div className="space-y-1.5">
                     <label
                       htmlFor="retention-window"
-                      className="block text-[12.5px] font-medium text-[#202938]"
+                      className="block text-[12.5px] font-medium text-[#1E2430]"
                     >
                       Planned Sample Retention Window
                     </label>
@@ -487,11 +485,10 @@ export default function SettingsPage() {
               )}
             </div>
 
-            {/* Grounded save / reset action bar */}
-            <div className="flex flex-col gap-3 border-t border-[#E6E5DF] bg-[#F8F7F3] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-              <p className="text-xs text-[#697586]">
+            <div className="flex flex-col gap-3 border-t border-[#E5E9F0] bg-[#F8F9FB] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <p className="text-xs text-[#64748B]">
                 {isDirty ? (
-                  <span className="font-medium text-[#8C6214]">
+                  <span className="font-medium text-[#826016]">
                     You have unsaved local changes.
                   </span>
                 ) : (
@@ -503,15 +500,12 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="cs-btn-secondary h-8 px-3 text-xs"
+                  className="cs-btn-secondary h-8.5 px-3.5 text-xs"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset defaults</span>
                 </button>
-                <button
-                  type="submit"
-                  className="cs-btn-primary h-8 px-3.5 text-xs"
-                >
+                <button type="submit" className="cs-btn-primary h-8.5 px-4 text-xs">
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Save locally</span>
                 </button>

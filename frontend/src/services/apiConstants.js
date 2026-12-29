@@ -9,10 +9,13 @@ export const REQUEST_TIMEOUTS_MS = {
   health: 15000,
   message: 30000,
   screenshot: 60000,
+  url: 30000,
   emergency: 20000,
   incident: 20000,
+  reports: 20000,
+  reportDetail: 20000,
+  chat: 30000,
 };
-
 export const VALIDATION_LIMITS = {
   messageMinLength: 1,
   messageMaxLength: 5000,

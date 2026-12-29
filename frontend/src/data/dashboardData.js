@@ -10,21 +10,49 @@ export const NAV_ITEMS = [
     label: 'Dashboard',
     path: '/',
     iconName: 'LayoutDashboard',
-    description: 'Overview & sample security metrics',
+    description: 'Live backend overview & recent reports',
   },
   {
     id: 'threat-detection',
     label: 'Threat Detection',
     path: '/threat-detection',
     iconName: 'ShieldAlert',
-    description: 'Planned detection rules & feed',
+    description: 'Planned detection rules & queue preview',
   },
   {
     id: 'security-analysis',
     label: 'Security Analysis',
     path: '/security-analysis',
     iconName: 'ScanSearch',
-    description: 'Live scam analyzers & demo posture view',
+    description: 'Live scam analyzers & OCR scanner',
+  },
+  {
+    id: 'url-analyzer',
+    label: 'URL Analyzer',
+    path: '/url-analyzer',
+    iconName: 'Link2',
+    description: 'Inspect suspicious links without opening them',
+  },
+  {
+    id: 'regional-scam-detection',
+    label: 'Regional Language',
+    path: '/regional-scam-detection',
+    iconName: 'Languages',
+    description: 'Detect scams in regional & mixed languages',
+  },
+  {
+    id: 'college-scam-detection',
+    label: 'College Scams',
+    path: '/college-scam-detection',
+    iconName: 'GraduationCap',
+    description: 'Check campus, internship, scholarship & fee messages',
+  },
+  {
+    id: 'chatbot',
+    label: 'AI Chatbot',
+    path: '/chatbot',
+    iconName: 'MessageCircle',
+    description: 'Interactive cyber safety assistant',
   },
   {
     id: 'emergency',
@@ -38,41 +66,57 @@ export const NAV_ITEMS = [
     label: 'Reports',
     path: '/reports',
     iconName: 'FileBarChart2',
-    description: 'Planned compliance & export center',
+    description: 'Saved analysis reports from the backend',
   },
   {
     id: 'settings',
     label: 'Settings',
     path: '/settings',
     iconName: 'Settings',
-    description: 'Planned workspace & preferences',
+    description: 'Local workspace preferences',
   },
 ];
 
 export const PAGE_METADATA = {
   '/': {
     title: 'Dashboard',
-    subtitle: 'Demo overview workspace • Static placeholder data',
+    subtitle: 'Live backend overview & saved reports',
   },
   '/threat-detection': {
     title: 'Threat Detection',
-    subtitle: 'Sample detection queue • Static placeholder data',
+    subtitle: 'Preview console • Static sample entries',
   },
   '/security-analysis': {
     title: 'Security Analysis',
-    subtitle: 'Live message & screenshot analyzers • Demo posture domains',
+    subtitle: 'Live message & screenshot analyzers',
+  },
+  '/url-analyzer': {
+    title: 'URL Analyzer',
+    subtitle: 'Static link phishing & spoofing check • Live API',
+  },
+  '/regional-scam-detection': {
+    title: 'Regional Language Scam Detection',
+    subtitle: 'Multilingual & Romanised message analyzer • Live API',
+  },
+  '/college-scam-detection': {
+    title: 'College Scam Detection',
+    subtitle: 'Internship, scholarship, exam & campus notice analyzer • Live API',
+  },
+  '/chatbot': {
+    title: 'AI Chatbot',
+    subtitle: 'Cyber safety guidance assistant • Live API',
   },
   '/emergency': {
     title: 'Emergency Assistance',
-    subtitle: 'Verified official resources & incident response • Live API',
+    subtitle: 'Verified official resources & incident response',
   },
   '/reports': {
     title: 'Reports',
-    subtitle: 'Sample report catalog • Static placeholder data',
+    subtitle: 'Saved security analysis reports • Live API',
   },
   '/settings': {
     title: 'Settings',
-    subtitle: 'Local browser preferences • No backend sync',
+    subtitle: 'Local browser preferences',
   },
 };
 

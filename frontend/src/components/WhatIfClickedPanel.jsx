@@ -15,10 +15,10 @@ import StatePanel from './StatePanel.jsx';
 import OfficialResourcesList from './OfficialResourcesList.jsx';
 
 const SEVERITY_BADGE_STYLES = {
-  critical: 'border-[#EFCACA] bg-[#FDF2F2] text-[#A62626]',
-  high: 'border-[#F2D2B8] bg-[#FEF5EE] text-[#A84A1A]',
-  medium: 'border-[#EAD9AE] bg-[#FCF8EC] text-[#8C6214]',
-  low: 'border-[#C9D8E8] bg-[#EEF3F9] text-[#315E91]',
+  critical: 'border-[#E6C2C2] bg-[#FAEDED] text-[#872B2B]',
+  high: 'border-[#EED0D0] bg-[#FDF2F2] text-[#9B3B3B]',
+  medium: 'border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]',
+  low: 'border-[#CBE3D7] bg-[#F0F7F4] text-[#246348]',
 };
 
 const FLAG_OPTIONS = [
@@ -66,24 +66,25 @@ function GuidanceSection({
   headerColor,
   borderClass,
   bgClass = 'bg-white',
+  dotClass = 'bg-[#64748B]',
   numbered = false,
 }) {
   if (!Array.isArray(items) || items.length === 0) return null;
 
   return (
-    <div className={`space-y-3 rounded-md border p-4 ${borderClass} ${bgClass}`}>
-      <h4 className={`flex items-center gap-2 text-xs font-semibold tracking-wide uppercase ${headerColor}`}>
+    <div className={`space-y-3 rounded-lg border p-4 ${borderClass} ${bgClass}`}>
+      <h4 className={`flex items-center gap-2 text-xs font-semibold tracking-[0.04em] uppercase ${headerColor}`}>
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{title}</span>
       </h4>
       {numbered ? (
-        <ol className="space-y-2.5">
+        <ol className="space-y-2">
           {items.map((item, idx) => (
             <li
               key={`${item}-${idx}`}
-              className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[#202938]"
+              className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[#334155]"
             >
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#EFCACA]/50 font-mono text-[11px] font-semibold text-[#A62626]">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#E6C2C2] bg-white font-mono text-[11px] font-semibold text-[#872B2B]">
                 {idx + 1}
               </span>
               <span>{item}</span>
@@ -95,9 +96,9 @@ function GuidanceSection({
           {items.map((item, idx) => (
             <li
               key={`${item}-${idx}`}
-              className="flex items-start gap-2 text-[13px] leading-relaxed text-[#202938]"
+              className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[#334155]"
             >
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#697586]" aria-hidden="true" />
+              <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
               <span>{item}</span>
             </li>
           ))}
@@ -183,11 +184,11 @@ export default function WhatIfClickedPanel() {
   return (
     <div className="space-y-6">
       <form onSubmit={handleSubmit} className="cs-card space-y-6 p-5 sm:p-6">
-        <div className="border-b border-[#EEEDE8] pb-4">
-          <h3 className="text-[15px] font-semibold text-[#202938]">
+        <div className="border-b border-[#EDF0F5] pb-4">
+          <h3 className="text-[15.5px] font-semibold text-[#1E2430]">
             Tell us what happened
           </h3>
-          <p className="mt-1 text-[13px] text-[#697586]">
+          <p className="mt-1 text-[13px] text-[#64748B]">
             Select the closest option and check everything that applies. We will generate a
             calm, prioritized set of recovery steps.
           </p>
@@ -199,9 +200,9 @@ export default function WhatIfClickedPanel() {
             <div className="space-y-1.5">
               <label
                 htmlFor="incident-type-select"
-                className="block text-[13px] font-medium text-[#202938]"
+                className="block text-[13px] font-medium text-[#1E2430]"
               >
-                1. Primary incident <span className="font-normal text-[#697586]">(optional)</span>
+                1. Primary incident <span className="font-normal text-[#64748B]">(optional)</span>
               </label>
               <select
                 id="incident-type-select"
@@ -225,13 +226,13 @@ export default function WhatIfClickedPanel() {
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="incident-details-input"
-                  className="block text-[13px] font-medium text-[#202938]"
+                  className="block text-[13px] font-medium text-[#1E2430]"
                 >
-                  2. Brief context <span className="font-normal text-[#697586]">(optional)</span>
+                  2. Brief context <span className="font-normal text-[#64748B]">(optional)</span>
                 </label>
                 <span
                   className={`font-mono text-[11px] tabular-nums ${
-                    detailsOverLimit ? 'font-semibold text-[#A62626]' : 'text-[#697586]'
+                    detailsOverLimit ? 'font-semibold text-[#872B2B]' : 'text-[#64748B]'
                   }`}
                 >
                   {form.details.length} / {VALIDATION_LIMITS.incidentDetailsMaxLength}
@@ -253,8 +254,8 @@ export default function WhatIfClickedPanel() {
           </div>
 
           {/* Right: Checkboxes */}
-          <fieldset className="space-y-2.5 lg:col-span-7">
-            <legend className="mb-1 text-[13px] font-medium text-[#202938]">
+          <fieldset className="space-y-2 lg:col-span-7">
+            <legend className="mb-1 text-[13px] font-medium text-[#1E2430]">
               3. Select all that apply
             </legend>
             <div className="space-y-2">
@@ -263,10 +264,10 @@ export default function WhatIfClickedPanel() {
                 return (
                   <label
                     key={option.key}
-                    className={`flex cursor-pointer items-start gap-3 rounded-md border px-3.5 py-3 transition-colors ${
+                    className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors ${
                       checked
-                        ? 'border-[#315E91] bg-[#EEF3F9]'
-                        : 'border-[#E6E5DF] bg-[#F8F7F3]/70 hover:border-[#D4D2C9] hover:bg-[#F3F1EB]'
+                        ? 'border-[#2E5E96] bg-[#EDF4FB]'
+                        : 'border-[#E5E9F0] bg-[#F8F9FB] hover:border-[#CBD3DE] hover:bg-white'
                     }`}
                   >
                     <input
@@ -274,13 +275,13 @@ export default function WhatIfClickedPanel() {
                       checked={checked}
                       onChange={(event) => updateFlag(option.key, event.target.checked)}
                       disabled={isLoading}
-                      className="mt-0.5 h-4 w-4 rounded border-[#C4C1B6] text-[#315E91] accent-[#315E91] focus:ring-[#315E91]"
+                      className="mt-0.5 h-4 w-4 rounded border-[#CBD3DE] accent-[#2E5E96] focus:ring-[#2E5E96]/30"
                     />
                     <div className="space-y-0.5">
-                      <span className="block text-[13px] font-medium text-[#202938]">
+                      <span className="block text-[13px] font-medium text-[#1E2430]">
                         {option.label}
                       </span>
-                      <span className="block text-xs text-[#697586]">{option.hint}</span>
+                      <span className="block text-xs text-[#64748B]">{option.hint}</span>
                     </div>
                   </label>
                 );
@@ -289,15 +290,15 @@ export default function WhatIfClickedPanel() {
           </fieldset>
         </div>
 
-        <div className="flex items-start gap-2 rounded-md border border-[#EAD9AE] bg-[#FCF8EC] px-3.5 py-2.5 text-xs leading-relaxed text-[#6B4A0E]">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214]" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3.5 py-2.5 text-xs leading-relaxed text-[#475569]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
           <span>
             Privacy notice: Do NOT enter passwords, OTPs, PINs, CVVs, or full card numbers.
             Sensitive details are never logged or echoed back by the backend.
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-[#EEEDE8] pt-4">
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[#EDF0F5] pt-4">
           <button
             type="submit"
             disabled={isLoading || detailsOverLimit}
@@ -311,7 +312,7 @@ export default function WhatIfClickedPanel() {
             type="button"
             onClick={handleReset}
             disabled={isLoading}
-            className="cs-btn-secondary h-9 px-3 text-[13px]"
+            className="cs-btn-secondary h-9 px-3.5 text-[13px]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Reset form</span>
@@ -339,15 +340,15 @@ export default function WhatIfClickedPanel() {
       )}
 
       {!isLoading && !error && result && (
-        <section aria-live="polite" className="cs-card space-y-5 p-5 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEEDE8] pb-4">
+        <section aria-live="polite" className="cs-card cs-pastel-rise space-y-5 p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EDF0F5] pb-4">
             <div className="space-y-1">
-              <p className="text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+              <p className="text-[11px] font-semibold tracking-[0.05em] text-[#2E5E96] uppercase">
                 Your Action Plan
               </p>
-              <h3 className="text-lg font-semibold text-[#202938]">
+              <h3 className="text-lg font-semibold text-[#1E2430]">
                 Incident:{' '}
-                <span className="font-mono text-base font-medium text-[#315E91]">
+                <span className="font-mono text-base font-medium text-[#2E5E96]">
                   {result.incident_type}
                 </span>
               </h3>
@@ -356,7 +357,7 @@ export default function WhatIfClickedPanel() {
             <div className="flex flex-wrap items-center gap-2">
               {result.severity && (
                 <span
-                  className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-medium capitalize ${
+                  className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium capitalize ${
                     SEVERITY_BADGE_STYLES[result.severity] || SEVERITY_BADGE_STYLES.medium
                   }`}
                 >
@@ -365,7 +366,7 @@ export default function WhatIfClickedPanel() {
               )}
               {result.risk_level && (
                 <span
-                  className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-medium capitalize ${
+                  className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium capitalize ${
                     SEVERITY_BADGE_STYLES[result.risk_level] || SEVERITY_BADGE_STYLES.medium
                   }`}
                 >
@@ -380,34 +381,37 @@ export default function WhatIfClickedPanel() {
               title="Immediate Actions"
               items={result.immediate_actions}
               icon={AlertOctagon}
-              headerColor="text-[#A62626]"
-              borderClass="border-[#EFCACA]"
-              bgClass="bg-[#FDF2F2]/60"
+              headerColor="text-[#872B2B]"
+              borderClass="border-[#E6C2C2]"
+              bgClass="bg-[#FAEDED]/60"
               numbered
             />
             <GuidanceSection
               title="Next Steps"
               items={result.next_steps}
               icon={ListChecks}
-              headerColor="text-[#315E91]"
-              borderClass="border-[#C9D8E8]"
-              bgClass="bg-[#EEF3F9]/55"
+              headerColor="text-[#2E5E96]"
+              borderClass="border-[#D2E2F2]"
+              bgClass="bg-[#EDF4FB]/60"
+              dotClass="bg-[#2E5E96]"
             />
             <GuidanceSection
               title="What NOT to Do"
               items={result.what_not_to_do}
               icon={Ban}
-              headerColor="text-[#8C6214]"
-              borderClass="border-[#EAD9AE]"
-              bgClass="bg-[#FCF8EC]/70"
+              headerColor="text-[#826016]"
+              borderClass="border-[#EBD9AE]"
+              bgClass="bg-[#FDF8EC]/70"
+              dotClass="bg-[#C29638]"
             />
             <GuidanceSection
               title="Evidence to Preserve"
               items={result.evidence_to_preserve}
               icon={Camera}
-              headerColor="text-[#1D6B48]"
-              borderClass="border-[#C5E0D0]"
-              bgClass="bg-[#F1F8F4]/70"
+              headerColor="text-[#246348]"
+              borderClass="border-[#CBE3D7]"
+              bgClass="bg-[#F0F7F4]/70"
+              dotClass="bg-[#3F8F6B]"
             />
           </div>
 
@@ -417,10 +421,10 @@ export default function WhatIfClickedPanel() {
           />
 
           {result.disclaimer && (
-            <div className="flex items-start gap-2 rounded-md border border-[#E6E5DF] bg-[#F3F1EB]/70 px-3.5 py-2.5 text-xs leading-relaxed text-[#4B5565]">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315E91]" aria-hidden="true" />
+            <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] px-3.5 py-2.5 text-xs leading-relaxed text-[#475569]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2E5E96]" aria-hidden="true" />
               <div>
-                <span className="font-semibold text-[#202938]">Disclaimer: </span>
+                <span className="font-semibold text-[#1E2430]">Disclaimer: </span>
                 <span>{result.disclaimer}</span>
               </div>
             </div>

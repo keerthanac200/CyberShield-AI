@@ -4,17 +4,17 @@ import { ArrowLeft, Compass } from 'lucide-react';
 export default function NotFoundPage() {
   return (
     <section className="cs-card mx-auto flex max-w-md flex-col items-start space-y-4 p-7">
-      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#C9D8E8] bg-[#EEF3F9] text-[#315E91]">
+      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
         <Compass className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
       </div>
       <div className="space-y-1.5">
-        <p className="font-mono text-[11px] font-semibold tracking-wide text-[#315E91] uppercase">
+        <p className="font-mono text-[11px] font-semibold tracking-wide text-[#2E5E96] uppercase">
           404 &middot; Not Found
         </p>
-        <h2 className="text-xl font-semibold tracking-[-0.015em] text-[#202938]">
+        <h2 className="text-xl font-semibold tracking-[-0.015em] text-[#1E2430]">
           Page not found
         </h2>
-        <p className="text-[13px] leading-relaxed text-[#697586]">
+        <p className="text-[13px] leading-relaxed text-[#64748B]">
           The requested route does not exist in CyberShield AI. Return to the Dashboard to continue.
         </p>
       </div>

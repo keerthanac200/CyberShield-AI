@@ -1,494 +1,1413 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
+  AlertCircle,
+  AlertTriangle,
+  CalendarClock,
+  Check,
   CheckCircle2,
-  Download,
+  ChevronLeft,
+  ChevronRight,
+  CloudOff,
+  Copy,
+  Cpu,
   Eye,
   FileBarChart2,
+  FileSearch,
+  Gauge,
+  Globe,
+  Hash,
+  Image as ImageIcon,
   Info,
-  RotateCcw,
+  Layers,
+  Link2,
+  Loader2,
+  MessageSquareText,
+  RefreshCw,
   Search,
+  SearchX,
+  ShieldAlert,
+  ShieldBan,
+  ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
+
 import PageHeaderBanner from '../components/PageHeaderBanner.jsx';
-import ViewStateToggle from '../components/ViewStateToggle.jsx';
-import StatePanel from '../components/StatePanel.jsx';
-import DemoBadge from '../components/DemoBadge.jsx';
-import { SECURITY_REPORTS } from '../data/pagesData.js';
+import {
+  getReports,
+  getReportDetail,
+  getReportSummary,
+  deleteReport,
+} from '../services/cybershieldApi.js';
 
-const TYPE_OPTIONS = ['All', 'Executive', 'Threat Summary', 'Compliance', 'Incident', 'Posture'];
-const STATUS_OPTIONS = ['All', 'Ready', 'Review Required', 'Draft', 'Scheduled'];
+const TYPE_OPTIONS = [
+  {
+    label: 'All Reports',
+    value: 'All',
+    icon: Layers,
+    description: 'Across all saved analyses',
+  },
+  {
+    label: 'Messages',
+    value: 'message',
+    icon: MessageSquareText,
+    description: 'Filtered to message analyses',
+  },
+  {
+    label: 'Screenshots',
+    value: 'screenshot',
+    icon: ImageIcon,
+    description: 'Filtered to screenshot analyses',
+  },
+  {
+    label: 'URLs',
+    value: 'url',
+    icon: Link2,
+    description: 'Filtered to URL analyses',
+  },
+];
 
-const STATUS_STYLES = {
-  Ready: 'border-[#C5E0D0] bg-[#F1F8F4] text-[#1D6B48]',
-  'Review Required': 'border-[#EAD9AE] bg-[#FCF8EC] text-[#8C6214]',
-  Draft: 'border-[#E6E5DF] bg-[#F3F1EB] text-[#4B5565]',
-  Scheduled: 'border-[#C9D8E8] bg-[#EEF3F9] text-[#315E91]',
+const RISK_LEVEL_OPTIONS = [
+  { label: 'All Risk Levels', value: 'All' },
+  { label: 'Low', value: 'low' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'High', value: 'high' },
+  { label: 'Critical', value: 'critical' },
+];
+
+const ANALYSIS_META = {
+  message: {
+    label: 'Message Analysis',
+    icon: MessageSquareText,
+    iconWrap: 'border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]',
+    tag: 'border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]',
+  },
+  screenshot: {
+    label: 'Screenshot Analysis',
+    icon: ImageIcon,
+    iconWrap: 'border-[#E4DFF2] bg-[#F4F2FA] text-[#564D7C]',
+    tag: 'border-[#E4DFF2] bg-[#F4F2FA] text-[#564D7C]',
+  },
+  url: {
+    label: 'URL Analysis',
+    icon: Link2,
+    iconWrap: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#334155]',
+    tag: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#334155]',
+  },
+  default: {
+    label: 'Security Analysis',
+    icon: FileBarChart2,
+    iconWrap: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#334155]',
+    tag: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#475569]',
+  },
 };
 
-export default function ReportsPage() {
-  const outletContext = useOutletContext() || {};
-  const globalSearch = outletContext.searchQuery || '';
-  const setGlobalSearch = outletContext.setSearchQuery;
-
-  const [viewState, setViewState] = useState('ready');
-  const [typeFilter, setTypeFilter] = useState('All');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [localSearch, setLocalSearch] = useState('');
-  const [selectedReport, setSelectedReport] = useState(null);
-
-  const effectiveSearch = (localSearch || globalSearch).trim().toLowerCase();
-
-  useEffect(() => {
-    function handleKeyDown(event) {
-      if (event.key === 'Escape') setSelectedReport(null);
+function getAnalysisMeta(type) {
+  const key = String(type || '').toLowerCase();
+  return (
+    ANALYSIS_META[key] || {
+      ...ANALYSIS_META.default,
+      label: type || 'Unknown Analysis',
     }
-    if (selectedReport) {
-      document.addEventListener('keydown', handleKeyDown);
-    }
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [selectedReport]);
+  );
+}
 
-  const filteredReports = useMemo(() => {
-    return SECURITY_REPORTS.filter((report) => {
-      if (typeFilter !== 'All' && report.type !== typeFilter) return false;
-      if (statusFilter !== 'All' && report.status !== statusFilter) return false;
-      if (!effectiveSearch) return true;
-      return (
-        report.title.toLowerCase().includes(effectiveSearch) ||
-        report.id.toLowerCase().includes(effectiveSearch) ||
-        report.type.toLowerCase().includes(effectiveSearch) ||
-        report.summary.toLowerCase().includes(effectiveSearch) ||
-        report.status.toLowerCase().includes(effectiveSearch)
-      );
-    });
-  }, [typeFilter, statusFilter, effectiveSearch]);
+function getRiskStyle(risk) {
+  const value = String(risk || '').toLowerCase();
 
-  const hasActiveFilters =
-    typeFilter !== 'All' || statusFilter !== 'All' || Boolean(localSearch || globalSearch);
-
-  function resetFilters() {
-    setTypeFilter('All');
-    setStatusFilter('All');
-    setLocalSearch('');
-    if (setGlobalSearch) setGlobalSearch('');
+  if (value.includes('critical')) {
+    return {
+      label: risk || 'Critical',
+      badge: 'border-[#E6C2C2] bg-[#FAEDED] text-[#872B2B]',
+      dot: 'bg-[#B84A4A]',
+      icon: ShieldAlert,
+    };
   }
 
-  const readyCount = SECURITY_REPORTS.filter((r) => r.status === 'Ready').length;
-  const draftCount = SECURITY_REPORTS.filter(
-    (r) => r.status === 'Draft' || r.status === 'Review Required'
-  ).length;
-  const scheduledCount = SECURITY_REPORTS.filter((r) => r.status === 'Scheduled').length;
+  if (value.includes('high')) {
+    return {
+      label: risk || 'High',
+      badge: 'border-[#EED0D0] bg-[#FDF2F2] text-[#9B3B3B]',
+      dot: 'bg-[#C46060]',
+      icon: AlertTriangle,
+    };
+  }
 
+  if (value.includes('medium')) {
+    return {
+      label: risk || 'Medium',
+      badge: 'border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]',
+      dot: 'bg-[#C29638]',
+      icon: AlertCircle,
+    };
+  }
+
+  if (value.includes('low')) {
+    return {
+      label: risk || 'Low',
+      badge: 'border-[#CBE3D7] bg-[#F0F7F4] text-[#246348]',
+      dot: 'bg-[#3F8F6B]',
+      icon: ShieldCheck,
+    };
+  }
+
+  return {
+    label: risk || 'Unknown risk',
+    badge: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#475569]',
+    dot: 'bg-[#94A3B8]',
+    icon: Info,
+  };
+}
+
+function getUrlActionStyle(action) {
+  const normalized = String(action || '').trim().toLowerCase();
+
+  if (normalized === 'allow') {
+    return {
+      label: 'Allow',
+      badge: 'border-[#CBE3D7] bg-[#F0F7F4] text-[#246348]',
+      icon: ShieldCheck,
+    };
+  }
+
+  if (normalized === 'warn') {
+    return {
+      label: 'Warn',
+      badge: 'border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]',
+      icon: AlertTriangle,
+    };
+  }
+
+  if (normalized === 'block') {
+    return {
+      label: 'Block',
+      badge: 'border-[#E6C2C2] bg-[#FAEDED] text-[#872B2B]',
+      icon: ShieldBan,
+    };
+  }
+
+  return {
+    label: String(action || 'Unknown').trim() || 'Unknown',
+    badge: 'border-[#E5E9F0] bg-[#F3F5F8] text-[#475569]',
+    icon: Info,
+  };
+}
+
+function formatDate(value) {
+  if (!value) return 'Date unavailable';
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return 'Date unavailable';
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
+function formatProvider(provider) {
+  if (!provider) return 'Unavailable';
+  return String(provider)
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function ReportsSkeleton() {
   return (
-    <div className="space-y-5">
-      <PageHeaderBanner
-        icon={FileBarChart2}
-        title="Reports"
-        description="Structured catalog of sample security report templates and outlines. Actual report generation and file downloads are not connected."
-        badges={[
-          { label: 'Sample Catalog', tone: 'amber' },
-          { label: 'Exports Unavailable', tone: 'slate' },
-        ]}
-        actions={<ViewStateToggle value={viewState} onChange={setViewState} />}
-      />
-
-      {/* Explicit disclaimer + compact inline counts */}
-      <div className="flex flex-col gap-2.5 rounded-lg border border-[#EAD9AE] bg-[#FCF8EC] px-4 py-3 text-xs text-[#6B4A0E] md:flex-row md:items-center md:justify-between">
-        <div className="flex items-start gap-2 md:items-center">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C6214] md:mt-0" aria-hidden="true" />
-          <span>
-            <strong className="font-semibold">Placeholder catalog:</strong> Report generation, scheduling, and file downloads are disabled until backend integration.
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] font-medium tabular-nums text-[#202938]">
-          <span>{SECURITY_REPORTS.length} templates</span>
-          <span className="text-[#1D6B48]">{readyCount} ready</span>
-          <span className="text-[#8C6214]">{draftCount} draft/review</span>
-          <span className="text-[#315E91]">{scheduledCount} scheduled</span>
-        </div>
-      </div>
-
-      {viewState === 'loading' ? (
-        <StatePanel
-          variant="loading"
-          isPreviewState
-          title="Reports catalog skeleton preview"
-          description="Demonstrating the loading state for future report listings. No backend query is active."
-          skeletonCount={4}
-        />
-      ) : viewState === 'error' ? (
-        <StatePanel
-          variant="error"
-          isPreviewState
-          title="Simulated reports fetch error"
-          description="Shows how an unavailable report service error will be presented clearly once connected."
-          actionLabel="Return to sample reports"
-          onAction={() => setViewState('ready')}
-        />
-      ) : viewState === 'empty' ? (
-        <StatePanel
-          variant="empty"
-          isPreviewState
-          title="No reports generated yet"
-          description="Preview of the empty state before a workspace produces its first security report."
-          actionLabel="Show sample reports"
-          onAction={() => setViewState('ready')}
-        />
-      ) : (
-        <section aria-label="Sample report catalog" className="cs-card overflow-hidden">
-          {/* Toolbar */}
-          <div className="flex flex-col gap-3 border-b border-[#E6E5DF] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative w-full lg:max-w-xs">
-              <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8892A2]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={localSearch || globalSearch}
-                onChange={(event) => {
-                  setLocalSearch(event.target.value);
-                  if (setGlobalSearch && globalSearch) setGlobalSearch('');
-                }}
-                placeholder="Search sample reports..."
-                aria-label="Search sample reports"
-                className="cs-input h-8 w-full pl-8 pr-7 text-[13px]"
-              />
-              {(localSearch || globalSearch) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocalSearch('');
-                    if (setGlobalSearch) setGlobalSearch('');
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8892A2] hover:text-[#202938]"
-                  aria-label="Clear report search"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Filter reports by category"
-                className="inline-flex flex-wrap items-center rounded-md border border-[#E6E5DF] bg-[#F3F1EB] p-0.5"
-              >
-                {TYPE_OPTIONS.map((type) => {
-                  const active = typeFilter === type;
-                  return (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setTypeFilter(type)}
-                      aria-pressed={active}
-                      className={`rounded-[5px] px-2.5 py-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40 ${
-                        active
-                          ? 'bg-white text-[#202938] shadow-[0_1px_2px_rgba(32,41,56,0.08)]'
-                          : 'text-[#697586] hover:text-[#202938]'
-                      }`}
-                    >
-                      {type}
-                    </button>
-                  );
-                })}
+    <div
+      className="grid grid-cols-1 gap-4 md:grid-cols-2"
+      aria-busy="true"
+      aria-label="Loading saved reports"
+    >
+      {[0, 1, 2, 3].map((idx) => (
+        <div key={idx} className="cs-card space-y-4 p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 animate-pulse rounded-lg bg-[#EDF0F5]" />
+              <div className="space-y-2">
+                <div className="h-3.5 w-36 animate-pulse rounded bg-[#E5E9F0]" />
+                <div className="h-2.5 w-24 animate-pulse rounded bg-[#EDF0F5]" />
               </div>
-
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                aria-label="Filter reports by status"
-                className="cs-input h-8 px-2.5 text-[12px] font-medium"
-              >
-                {STATUS_OPTIONS.map((status) => (
-                  <option key={status} value={status}>
-                    Status: {status}
-                  </option>
-                ))}
-              </select>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="cs-btn-secondary h-8 px-2.5 text-[12px]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              )}
             </div>
+            <div className="h-5 w-18 animate-pulse rounded-md bg-[#EDF0F5]" />
           </div>
 
-          {filteredReports.length === 0 ? (
-            <div className="p-6">
-              <StatePanel
-                variant="empty"
-                title="No matching sample reports"
-                description="Try clearing the search query or selecting a different report type or status."
-                actionLabel="Reset filters"
-                onAction={resetFilters}
-              />
+          <div className="space-y-2 rounded-lg border border-[#EDF0F5] bg-[#F8F9FB] p-3">
+            <div className="h-3 w-full animate-pulse rounded bg-[#E5E9F0]" />
+            <div className="h-3 w-4/5 animate-pulse rounded bg-[#EDF0F5]" />
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[#EDF0F5] pt-3.5">
+            <div className="h-3 w-28 animate-pulse rounded bg-[#EDF0F5]" />
+            <div className="flex gap-2">
+              <div className="h-8 w-24 animate-pulse rounded-lg bg-[#EDF4FB]" />
+              <div className="h-8 w-16 animate-pulse rounded-lg bg-[#EDF0F5]" />
             </div>
-          ) : (
-            <>
-              {/* Desktop / tablet structured report table */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[#E6E5DF] bg-[#F3F1EB]/75 text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
-                      <th className="px-5 py-2.5">ID</th>
-                      <th className="px-4 py-2.5">Report Title</th>
-                      <th className="px-4 py-2.5">Category</th>
-                      <th className="px-4 py-2.5">Format / Size</th>
-                      <th className="px-4 py-2.5">Period</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-5 py-2.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EEEDE8]">
-                    {filteredReports.map((report) => (
-                      <tr
-                        key={report.id}
-                        className="transition-colors hover:bg-[#F8F7F3]"
-                      >
-                        <td className="whitespace-nowrap px-5 py-3.5 font-mono text-[11.5px] text-[#697586]">
-                          {report.id}
-                        </td>
-                        <td className="max-w-sm px-4 py-3.5">
-                          <p className="font-medium text-[#202938]">{report.title}</p>
-                          <p className="mt-0.5 line-clamp-1 text-xs text-[#697586]">
-                            {report.summary}
-                          </p>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-[#4B5565]">
-                          {report.type}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[#4B5565]">
-                          <span className="font-mono font-medium text-[#202938]">
-                            {report.format}
-                          </span>
-                          <span className="mx-1.5 text-[#D4D2C9]">&middot;</span>
-                          <span className="text-[#697586]">{report.sizeLabel}</span>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[#697586]">
-                          {report.generatedLabel}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
-                          <span
-                            className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLES[report.status] || STATUS_STYLES.Draft}`}
-                          >
-                            {report.status}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedReport(report)}
-                            className="cs-btn-secondary h-7 px-2.5 text-[11.5px]"
-                          >
-                            <Eye className="h-3.5 w-3.5 text-[#315E91]" aria-hidden="true" />
-                            <span>Inspect</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
-              {/* Mobile compact list */}
-              <div className="divide-y divide-[#EEEDE8] md:hidden">
-                {filteredReports.map((report) => (
-                  <article key={report.id} className="space-y-2.5 px-4 py-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-[#697586]">
-                        {report.id} &middot; {report.type}
-                      </span>
-                      <span
-                        className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${STATUS_STYLES[report.status] || STATUS_STYLES.Draft}`}
-                      >
-                        {report.status}
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="text-[13.5px] font-semibold text-[#202938]">
-                        {report.title}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-[#697586]">
-                        {report.summary}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-[11.5px] text-[#697586]">
-                        {report.format} &middot; {report.sizeLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedReport(report)}
-                        className="cs-btn-secondary h-7 px-2.5 text-[11.5px]"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-[#315E91]" aria-hidden="true" />
-                        <span>Inspect</span>
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
+function EmptyState({
+  hasSearch,
+  hasTypeFilter,
+  hasRiskFilter,
+  onClearSearch,
+  onResetFilters,
+}) {
+  const Icon = hasSearch ? SearchX : FileBarChart2;
+  const hasAnyFilter = hasTypeFilter || hasRiskFilter;
 
-              <div className="flex items-center justify-between gap-2 border-t border-[#E6E5DF] bg-[#F3F1EB]/60 px-5 py-2.5 text-[11px] text-[#697586]">
-                <span>
-                  Showing {filteredReports.length} of {SECURITY_REPORTS.length} sample report entries
-                </span>
-                <DemoBadge label="Exports disabled" tone="slate" />
-              </div>
-            </>
+  return (
+    <div className="cs-card flex flex-col items-center justify-center px-6 py-14 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
+        <Icon className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
+      </div>
+
+      <h3 className="mt-4 text-[16px] font-semibold text-[#1E2430]">
+        {hasSearch
+          ? 'No matching reports found'
+          : hasAnyFilter
+          ? 'No saved reports match the selected filters'
+          : 'No saved reports found'}
+      </h3>
+
+      <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[#64748B]">
+        {hasSearch
+          ? 'Try adjusting your search keywords or clear the filter to browse all loaded reports on this page.'
+          : hasAnyFilter
+          ? 'Reset the analysis type or risk-level filter, or run a new analysis to see matching saved reports here.'
+          : 'Reports from completed message, screenshot, and URL analyses will appear here.'}
+      </p>
+
+      {(hasSearch || hasAnyFilter) && (
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {hasSearch && (
+            <button
+              type="button"
+              onClick={onClearSearch}
+              className="cs-btn-primary h-9 px-4 text-xs"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear search
+            </button>
           )}
-        </section>
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="cs-btn-secondary h-9 px-4 text-xs"
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset filters
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReportCard({ report, onView, onRequestDelete, deletingId }) {
+  const meta = getAnalysisMeta(report.analysis_type);
+  const risk = getRiskStyle(report.risk_level);
+  const TypeIcon = meta.icon;
+  const RiskIcon = risk.icon;
+  const isDeleting = deletingId === report.id;
+
+  return (
+    <article className="cs-card flex h-full flex-col gap-4 p-5 transition-all duration-150 hover:border-[#C5D4E5] hover:shadow-[0_6px_18px_rgba(15,23,42,0.06)]">
+      {/* Header row */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${meta.iconWrap}`}
+          >
+            <TypeIcon className="h-4.5 w-4.5" strokeWidth={1.8} aria-hidden="true" />
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-[#1E2430]">
+              {meta.label}
+            </h3>
+            <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-[#64748B]">
+              <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{formatDate(report.created_at)}</span>
+            </p>
+          </div>
+        </div>
+
+        <span
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11.5px] font-medium capitalize ${risk.badge}`}
+        >
+          <RiskIcon className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+          {risk.label}
+        </span>
+      </div>
+
+      {/* Target summary */}
+      <div className="flex-1 rounded-lg border border-[#EDF0F5] bg-[#F8F9FB] px-3.5 py-2.5">
+        <p className="mb-1 text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+          Target Summary
+        </p>
+        <p className="line-clamp-3 break-words text-[13px] leading-relaxed text-[#334155]">
+          {report.target_summary || 'No target summary available'}
+        </p>
+      </div>
+
+      {/* Optional metadata */}
+      {(report.detected_language ||
+        (report.risk_score !== null && report.risk_score !== undefined)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {report.detected_language && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11.5px] font-medium ${meta.tag}`}
+            >
+              <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {report.detected_language}
+            </span>
+          )}
+
+          {report.risk_score !== null && report.risk_score !== undefined && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E9F0] bg-white px-2 py-0.5 text-[11.5px] font-medium text-[#475569]">
+              <Gauge className="h-3 w-3 shrink-0 text-[#64748B]" aria-hidden="true" />
+              Score: <strong className="font-semibold text-[#1E2430]">{report.risk_score}</strong>
+            </span>
+          )}
+        </div>
       )}
 
-      {/* Report detail modal */}
-      {selectedReport && (
+      {/* Footer: report ID + actions */}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF0F5] pt-3.5">
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="report-detail-title"
+          className="flex min-w-0 max-w-[170px] items-center gap-1 text-[11px] text-[#64748B]"
+          title={`Report ID: ${report.id}`}
         >
-          <div
-            className="fixed inset-0 bg-[#202938]/30"
-            onClick={() => setSelectedReport(null)}
-            aria-hidden="true"
-          />
+          <Hash className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate font-mono">{report.id}</span>
+        </div>
 
-          <div
-            className="relative z-10 max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-lg border border-[#E6E5DF] bg-white p-6"
-            style={{ boxShadow: '0 16px 40px rgba(32, 41, 56, 0.16), 0 2px 8px rgba(32, 41, 56, 0.06)' }}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onView(report.id)}
+            title="View report details"
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] px-3 text-[12.5px] font-medium text-[#2E5E96] transition-colors hover:bg-[#DCEAF7] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
           >
-            <div className="flex items-start justify-between gap-4 border-b border-[#EEEDE8] pb-4">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-[#697586]">
-                    {selectedReport.id}
-                  </span>
-                  <span
-                    className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLES[selectedReport.status] || STATUS_STYLES.Draft}`}
-                  >
-                    {selectedReport.status}
-                  </span>
-                  <DemoBadge label="Sample Detail" tone="amber" />
-                </div>
-                <h3
-                  id="report-detail-title"
-                  className="text-lg font-semibold tracking-[-0.01em] text-[#202938]"
-                >
-                  {selectedReport.title}
-                </h3>
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            View Details
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onRequestDelete(report)}
+            disabled={isDeleting}
+            title="Delete saved report"
+            aria-label={`Delete report ${report.id}`}
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#E5E9F0] bg-white px-3 text-[12.5px] font-medium text-[#64748B] transition-colors hover:border-[#E6C2C2] hover:bg-[#FAEDED] hover:text-[#872B2B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B84A4A]/25 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isDeleting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ReportDetailPanel({
+  report,
+  loading,
+  error,
+  onClose,
+  onRequestDelete,
+  deletingId,
+}) {
+  const [copiedId, setCopiedId] = useState(false);
+  const isOpen = Boolean(report || loading || error);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    setCopiedId(false);
+  }, [report?.id]);
+
+  if (!isOpen) return null;
+
+  const meta = getAnalysisMeta(report?.analysis_type);
+  const risk = getRiskStyle(report?.risk_level);
+  const TypeIcon = meta.icon;
+  const RiskIcon = risk.icon;
+
+  const arraySections = [
+    {
+      title: 'Confirmed Threats',
+      items: report?.confirmed_threats,
+      icon: ShieldAlert,
+      boxClass: 'border-[#E6C2C2] bg-[#FAEDED]/70',
+      titleClass: 'text-[#872B2B]',
+      dotClass: 'bg-[#B84A4A]',
+    },
+    {
+      title: 'Suspicious Indicators',
+      items: report?.suspicious_indicators,
+      icon: AlertTriangle,
+      boxClass: 'border-[#EED0D0] bg-[#FDF2F2]/70',
+      titleClass: 'text-[#9B3B3B]',
+      dotClass: 'bg-[#C46060]',
+    },
+    {
+      title: 'Suspicious Characteristics',
+      items: report?.suspicious_characteristics,
+      icon: AlertCircle,
+      boxClass: 'border-[#EBD9AE] bg-[#FDF8EC]/70',
+      titleClass: 'text-[#826016]',
+      dotClass: 'bg-[#C29638]',
+    },
+    {
+      title: 'Informational Observations',
+      items: report?.informational_observations,
+      icon: Info,
+      boxClass: 'border-[#D2E2F2] bg-[#EDF4FB]/70',
+      titleClass: 'text-[#2E5E96]',
+      dotClass: 'bg-[#2E5E96]',
+    },
+    {
+      title: 'Recommended Actions',
+      items: report?.recommended_actions,
+      icon: CheckCircle2,
+      boxClass: 'border-[#CBE3D7] bg-[#F0F7F4]/70',
+      titleClass: 'text-[#246348]',
+      dotClass: 'bg-[#3F8F6B]',
+    },
+  ];
+
+  const handleCopyId = async () => {
+    if (!report?.id || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(String(report.id));
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
+  return (
+    <div
+      className="cs-pastel-fade-in fixed inset-0 z-50 flex items-end justify-end bg-[#1E2430]/25 backdrop-blur-[1px] sm:items-stretch"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="report-detail-title"
+        className="cs-pastel-slide-in flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[#E5E9F0] bg-white shadow-[-12px_0_36px_rgba(15,23,42,0.12)] sm:max-h-screen sm:max-w-[560px] sm:rounded-l-2xl sm:rounded-tr-none"
+      >
+        {/* Header */}
+        <div className="border-b border-[#E5E9F0] bg-[#F8F9FB] px-6 py-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${meta.iconWrap}`}
+              >
+                {loading ? (
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <TypeIcon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+                )}
               </div>
+
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                  Report Details
+                </p>
+                <h2
+                  id="report-detail-title"
+                  className="truncate text-[18px] font-semibold tracking-[-0.015em] text-[#1E2430]"
+                >
+                  {loading
+                    ? 'Loading report...'
+                    : error
+                    ? 'Unable to load report'
+                    : meta.label}
+                </h2>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close report details"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E5E9F0] bg-white text-[#64748B] transition-colors hover:bg-[#F3F5F8] hover:text-[#1E2430] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {report && !loading && (
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11.5px] font-medium capitalize ${risk.badge}`}
+              >
+                <RiskIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                {risk.label}
+              </span>
 
               <button
                 type="button"
-                onClick={() => setSelectedReport(null)}
-                className="rounded-md p-1.5 text-[#697586] hover:bg-[#F3F1EB] hover:text-[#202938] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40"
-                aria-label="Close report details"
+                onClick={handleCopyId}
+                title="Copy report ID"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[#E5E9F0] bg-white px-2.5 py-0.5 font-mono text-[11px] text-[#475569] transition-colors hover:bg-[#F3F5F8]"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                {copiedId ? (
+                  <Check className="h-3 w-3 shrink-0 text-[#246348]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3 w-3 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+                )}
+                <span className="truncate">{report.id}</span>
               </button>
             </div>
+          )}
+        </div>
 
-            <div className="mt-5 space-y-5">
-              <dl className="grid grid-cols-2 gap-3 rounded-md border border-[#E6E5DF] bg-[#F8F7F3] p-4 text-xs sm:grid-cols-3">
-                <div>
-                  <dt className="text-[#697586]">Category</dt>
-                  <dd className="mt-0.5 font-medium text-[#202938]">{selectedReport.type}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#697586]">Format</dt>
-                  <dd className="mt-0.5 font-mono font-medium text-[#202938]">
-                    {selectedReport.format}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[#697586]">Owner</dt>
-                  <dd className="mt-0.5 font-medium text-[#202938]">{selectedReport.author}</dd>
-                </div>
-                <div className="col-span-2 sm:col-span-3">
-                  <dt className="text-[#697586]">Reporting Window</dt>
-                  <dd className="mt-0.5 font-medium text-[#202938]">{selectedReport.period}</dd>
-                </div>
-              </dl>
-
-              <div>
-                <h4 className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
-                  Summary
-                </h4>
-                <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#4B5565]">
-                  {selectedReport.summary}
-                </p>
+        {/* Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto bg-white px-6 py-5">
+          {loading ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                {[0, 1, 2, 3, 4, 5].map((idx) => (
+                  <div key={idx} className="space-y-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                    <div className="h-2.5 w-20 animate-pulse rounded bg-[#E5E9F0]" />
+                    <div className="h-4 w-28 animate-pulse rounded bg-[#DCE3EC]" />
+                  </div>
+                ))}
               </div>
-
-              <div>
-                <h4 className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
-                  Key Sample Highlights
-                </h4>
-                <ul className="mt-2 space-y-1.5">
-                  {selectedReport.highlights.map((item) => (
-                    <li
-                      key={item}
-                      className="flex items-start gap-2 text-xs leading-relaxed text-[#202938]"
-                    >
-                      <CheckCircle2
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315E91]"
-                        aria-hidden="true"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div>
-                <h4 className="text-[11px] font-semibold tracking-wide text-[#697586] uppercase">
-                  Planned Document Outline
-                </h4>
-                <ol className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {selectedReport.sections.map((section, idx) => (
-                    <li
-                      key={section}
-                      className="rounded-md border border-[#E6E5DF] bg-[#F8F7F3] px-3 py-2 text-xs text-[#202938]"
-                    >
-                      <span className="mr-1.5 font-mono text-[11px] font-medium text-[#315E91]">
-                        {idx + 1}.
-                      </span>
-                      {section}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              <div className="flex flex-col gap-3 rounded-md border border-[#E6E5DF] bg-[#F3F1EB]/70 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-2 text-[11.5px] leading-relaxed text-[#4B5565]">
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315E91]" aria-hidden="true" />
-                  <span>
-                    File export is disabled until backend report generation is connected.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled
-                  className="cs-btn-secondary h-8 shrink-0 px-3 text-xs"
-                  title="Export requires backend integration"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Export unavailable</span>
-                </button>
+              <div className="space-y-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-4">
+                <div className="h-3 w-32 animate-pulse rounded bg-[#DCE3EC]" />
+                <div className="h-3 w-full animate-pulse rounded bg-[#E5E9F0]" />
+                <div className="h-3 w-5/6 animate-pulse rounded bg-[#E5E9F0]" />
               </div>
             </div>
+          ) : error ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-[#E6C2C2] bg-[#FAEDED]/70 px-6 py-10 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#E6C2C2] bg-white text-[#872B2B]">
+                <AlertCircle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <h3 className="mt-3 text-sm font-semibold text-[#7A2727]">
+                Could not load report details
+              </h3>
+              <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#8C4343]">
+                {error}
+              </p>
+            </div>
+          ) : report ? (
+            <>
+              {/* Metadata grid */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Analysis Type
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold text-[#1E2430]">
+                    {meta.label}
+                  </strong>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Risk Level
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold capitalize text-[#1E2430]">
+                    {report.risk_level || 'Unknown'}
+                  </strong>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Risk Score
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold text-[#1E2430]">
+                    {report.risk_score ?? 'Unavailable'}
+                  </strong>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Created At
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold text-[#1E2430]">
+                    {formatDate(report.created_at)}
+                  </strong>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Detected Language
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold text-[#1E2430]">
+                    {report.detected_language || 'Unavailable'}
+                  </strong>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3.5">
+                  <span className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Analysis Provider
+                  </span>
+                  <strong className="mt-1 block text-[13.5px] font-semibold text-[#1E2430]">
+                    {formatProvider(report.analysis_provider)}
+                  </strong>
+                </div>
+              </div>
+
+              {report.target_summary && (
+                <div className="rounded-lg border border-[#E5E9F0] bg-white p-4">
+                  <h3 className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-[#1E2430]">
+                    <FileSearch className="h-4 w-4 text-[#2E5E96]" aria-hidden="true" />
+                    Target Summary
+                  </h3>
+                  <p className="break-words text-[13px] leading-relaxed text-[#475569]">
+                    {report.target_summary}
+                  </p>
+                </div>
+              )}
+
+              {report.explanation && (
+                <div className="rounded-lg border border-[#D2E2F2] bg-[#EDF4FB]/60 p-4">
+                  <h3 className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-[#2E5E96]">
+                    <Info className="h-4 w-4" aria-hidden="true" />
+                    Analysis Explanation
+                  </h3>
+                  <p className="whitespace-pre-line break-words text-[13px] leading-relaxed text-[#334155]">
+                    {report.explanation}
+                  </p>
+                </div>
+              )}
+
+              {report.url_action && (() => {
+                const actionStyle = getUrlActionStyle(report.url_action);
+                const ActionIcon = actionStyle.icon;
+
+                return (
+                  <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-4">
+                    <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#1E2430]">
+                      <Link2 className="h-4 w-4 text-[#2E5E96]" aria-hidden="true" />
+                      URL Action
+                    </h3>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11.5px] font-semibold ${actionStyle.badge}`}
+                    >
+                      <ActionIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="break-words">{actionStyle.label}</span>
+                    </span>
+                  </div>
+                );
+              })()}
+
+              {arraySections.map((section) => {
+                if (!Array.isArray(section.items) || section.items.length === 0) {
+                  return null;
+                }
+                const SectionIcon = section.icon;
+
+                return (
+                  <div
+                    key={section.title}
+                    className={`rounded-lg border p-4 ${section.boxClass}`}
+                  >
+                    <h3
+                      className={`mb-2.5 flex items-center gap-2 text-xs font-semibold ${section.titleClass}`}
+                    >
+                      <SectionIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {section.title}
+                    </h3>
+                    <ul className="space-y-2">
+                      {section.items.map((item, index) => (
+                        <li
+                          key={`${section.title}-${index}`}
+                          className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[#334155]"
+                        >
+                          <span
+                            className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${section.dotClass}`}
+                            aria-hidden="true"
+                          />
+                          <span className="break-words">
+                            {typeof item === 'string' ? item : JSON.stringify(item)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+
+              {report.disclaimer && (
+                <div className="rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] p-3.5">
+                  <p className="text-[10.5px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                    Disclaimer
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#475569]">
+                    {report.disclaimer}
+                  </p>
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E9F0] bg-[#F8F9FB] px-6 py-3.5">
+          {report && !loading ? (
+            <button
+              type="button"
+              onClick={() => onRequestDelete(report)}
+              disabled={deletingId === report.id}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E6C2C2] bg-white px-3.5 text-xs font-medium text-[#872B2B] transition-colors hover:bg-[#FAEDED] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {deletingId === report.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {deletingId === report.id ? 'Deleting...' : 'Delete Report'}
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="cs-btn-primary h-9 px-5 text-xs"
+          >
+            Close
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DeleteConfirmModal({ report, isDeleting, onCancel, onConfirm }) {
+  useEffect(() => {
+    if (!report) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !isDeleting) {
+        onCancel();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [report, isDeleting, onCancel]);
+
+  if (!report) return null;
+
+  const meta = getAnalysisMeta(report.analysis_type);
+
+  return (
+    <div
+      className="cs-pastel-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-[#1E2430]/30 p-4 backdrop-blur-[1px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !isDeleting) {
+          onCancel();
+        }
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-report-title"
+        aria-describedby="delete-report-desc"
+        className="cs-pastel-pop-in w-full max-w-md rounded-xl border border-[#E5E9F0] bg-white p-6 shadow-[0_18px_42px_rgba(15,23,42,0.16)]"
+      >
+        <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-lg border border-[#E6C2C2] bg-[#FAEDED] text-[#872B2B]">
+          <Trash2 className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+        </div>
+
+        <h2
+          id="delete-report-title"
+          className="text-center text-[17px] font-semibold text-[#1E2430]"
+        >
+          Delete saved report?
+        </h2>
+
+        <p
+          id="delete-report-desc"
+          className="mt-1.5 text-center text-[13px] leading-relaxed text-[#64748B]"
+        >
+          Are you sure you want to permanently remove this{' '}
+          <strong className="font-medium text-[#1E2430]">
+            {meta.label.toLowerCase()}
+          </strong>
+          ? This cannot be undone.
+        </p>
+
+        {(report.target_summary || report.id) && (
+          <div className="mt-4 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3.5 py-2.5 text-left">
+            {report.target_summary && (
+              <p className="line-clamp-2 break-words text-xs text-[#334155]">
+                {report.target_summary}
+              </p>
+            )}
+            <p className="mt-1 truncate font-mono text-[10.5px] text-[#64748B]">
+              ID: {report.id}
+            </p>
           </div>
+        )}
+
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isDeleting}
+            className="cs-btn-secondary h-9 flex-1 px-4 text-xs sm:flex-none"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isDeleting}
+            className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#B84A4A] bg-[#B84A4A] px-4 text-xs font-medium text-white transition-colors hover:bg-[#9E3D3D] disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none"
+          >
+            {isDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+            {isDeleting ? 'Deleting...' : 'Delete Report'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ReportsPage() {
+  const [reports, setReports] = useState([]);
+  const [summary, setSummary] = useState(null);
+
+  const outletContext = useOutletContext();
+  const [localSearch, setLocalSearch] = useState('');
+  const search = outletContext?.searchQuery ?? localSearch;
+  const setSearch = outletContext?.setSearchQuery ?? setLocalSearch;
+
+  const [analysisType, setAnalysisType] = useState('All');
+  const [riskLevel, setRiskLevel] = useState('All');
+
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  const [selectedReport, setSelectedReport] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+
+  const [reportPendingDelete, setReportPendingDelete] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const listAbortRef = useRef(null);
+  const detailAbortRef = useRef(null);
+
+  const pageSize = 20;
+
+  const loadReports = useCallback(async () => {
+    if (listAbortRef.current) {
+      listAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await getReports({
+        analysisType: analysisType === 'All' ? undefined : analysisType,
+        riskLevel: riskLevel === 'All' ? undefined : riskLevel,
+        page,
+        pageSize,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      const items = Array.isArray(response)
+        ? response
+        : response?.items ?? response?.reports ?? [];
+
+      setReports(items);
+      setTotal(response?.total ?? items.length);
+      setTotalPages(response?.total_pages ?? 1);
+
+      try {
+        const summaryResponse = await getReportSummary({
+          analysisType: analysisType === 'All' ? undefined : analysisType,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted) return;
+
+        setSummary(summaryResponse);
+      } catch (summaryErr) {
+        if (controller.signal.aborted || summaryErr?.code === 'aborted') return;
+        setSummary(null);
+      }
+    } catch (err) {
+      if (controller.signal.aborted || err?.code === 'aborted') return;
+      setReports([]);
+      setTotal(0);
+      setTotalPages(1);
+      setError(
+        err?.message || 'Unable to load saved reports. Please try again.'
+      );
+    } finally {
+      if (listAbortRef.current === controller) {
+        listAbortRef.current = null;
+        setLoading(false);
+      }
+    }
+  }, [analysisType, riskLevel, page]);
+
+  useEffect(() => {
+    loadReports();
+    return () => {
+      if (listAbortRef.current) {
+        listAbortRef.current.abort();
+      }
+    };
+  }, [loadReports]);
+
+  useEffect(() => {
+    return () => {
+      if (detailAbortRef.current) {
+        detailAbortRef.current.abort();
+      }
+    };
+  }, []);
+
+  const filteredReports = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return reports;
+
+    return reports.filter((report) => {
+      const searchableText = [
+        report.id,
+        report.analysis_type,
+        report.target_summary,
+        report.risk_level,
+        report.detected_language,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      return searchableText.includes(query);
+    });
+  }, [reports, search]);
+
+  const activeFilterOption =
+    TYPE_OPTIONS.find((opt) => opt.value === analysisType) || TYPE_OPTIONS[0];
+
+  const totalSavedCount = summary?.total_reports ?? total;
+
+  const handleTypeChange = (value) => {
+    setAnalysisType(value);
+    setPage(1);
+  };
+
+  const handleRiskLevelChange = (event) => {
+    setRiskLevel(event.target.value);
+    setPage(1);
+  };
+
+  const handleResetFilters = () => {
+    setAnalysisType('All');
+    setRiskLevel('All');
+    setPage(1);
+  };
+
+  const handleViewReport = async (reportId) => {
+    if (detailAbortRef.current) {
+      detailAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+
+    setDetailLoading(true);
+    setDetailError('');
+    setSelectedReport(null);
+
+    try {
+      const response = await getReportDetail(reportId, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setSelectedReport(response?.report ?? response);
+    } catch (err) {
+      if (controller.signal.aborted || err?.code === 'aborted') return;
+      setDetailError(err?.message || 'Unable to load report details.');
+    } finally {
+      if (detailAbortRef.current === controller) {
+        detailAbortRef.current = null;
+        setDetailLoading(false);
+      }
+    }
+  };
+
+  const handleCloseDetail = () => {
+    if (detailAbortRef.current) {
+      detailAbortRef.current.abort();
+      detailAbortRef.current = null;
+    }
+    setSelectedReport(null);
+    setDetailError('');
+    setDetailLoading(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!reportPendingDelete) return;
+    const reportId = reportPendingDelete.id;
+
+    setDeletingId(reportId);
+    setActionError('');
+
+    try {
+      await deleteReport(reportId);
+
+      if (selectedReport?.id === reportId) {
+        handleCloseDetail();
+      }
+
+      setReportPendingDelete(null);
+      await loadReports();
+    } catch (err) {
+      setReportPendingDelete(null);
+      setActionError(err?.message || 'Unable to delete this report.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeaderBanner
+        icon={FileBarChart2}
+        title="Security Reports"
+        description="View, search, and manage reports saved from your completed message, screenshot, and URL analyses."
+        badges={[{ label: 'Live Backend Storage', tone: 'blue' }]}
+        actions={
+          <button
+            type="button"
+            onClick={loadReports}
+            disabled={loading}
+            className="cs-btn-secondary h-9 px-3.5 text-[13px]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        }
+      />
+
+      {/* Summary Card + Toolbar */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section
+          aria-label="Reports summary"
+          className="cs-card flex items-center justify-between gap-4 p-5 lg:col-span-4"
+        >
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-[#64748B]">
+              Total Saved Reports
+            </span>
+            <div className="mt-1 flex items-baseline gap-2">
+              <strong className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
+                {totalSavedCount}
+              </strong>
+              {loading && (
+                <span className="text-[11px] text-[#64748B]">Updating...</span>
+              )}
+            </div>
+            <p className="mt-1 truncate text-[11.5px] text-[#64748B]">
+              {activeFilterOption.description}
+            </p>
+          </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
+            <FileBarChart2 className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+          </div>
+        </section>
+
+        <section
+          aria-label="Filter and search reports"
+          className="cs-card flex flex-col justify-center gap-3 p-4 lg:col-span-8"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="w-full space-y-1 sm:max-w-xs">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search loaded reports..."
+                  aria-label="Search loaded reports on this page"
+                  className="cs-input h-9 w-full pl-9 pr-8 text-[13px]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#1E2430]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="reports-risk-filter"
+                className="sr-only"
+              >
+                Filter by risk level
+              </label>
+              <select
+                id="reports-risk-filter"
+                value={riskLevel}
+                onChange={handleRiskLevelChange}
+                aria-label="Filter by risk level"
+                className="cs-input h-9 bg-white px-3 text-[12.5px] font-medium text-[#334155]"
+              >
+                {RISK_LEVEL_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              className="inline-flex flex-wrap items-center rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] p-0.5"
+              role="tablist"
+              aria-label="Filter by analysis type"
+            >
+              {TYPE_OPTIONS.map((option) => {
+                const Icon = option.icon;
+                const isActive = analysisType === option.value;
+
+                return (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    key={option.value}
+                    onClick={() => handleTypeChange(option.value)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30 ${
+                      isActive
+                        ? 'bg-white text-[#2E5E96] shadow-xs'
+                        : 'text-[#64748B] hover:text-[#1E2430]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-[#64748B]">
+              Search filters loaded reports on this page.
+            </p>
+          </div>
+        </section>
+      </div>
+
+      {/* Action error */}
+      {actionError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E6C2C2] bg-[#FAEDED] px-4 py-3 text-[13px] text-[#872B2B]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError('')}
+            aria-label="Dismiss error"
+            className="rounded-md p-1 hover:bg-white/70"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
+
+      {/* Main list error state */}
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center rounded-xl border border-[#E6C2C2] bg-[#FAEDED]/70 px-6 py-12 text-center"
+        >
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#E6C2C2] bg-white text-[#872B2B]">
+            <CloudOff className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <h3 className="mt-3.5 text-[15px] font-semibold text-[#7A2727]">
+            Unable to load saved reports
+          </h3>
+          <p className="mt-1 max-w-md text-[13px] leading-relaxed text-[#8C4343]">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={loadReports}
+            className="cs-btn-secondary mt-4 h-9 px-4 text-xs"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      )}
+
+      {/* Loading skeleton / Cards / Empty state */}
+      {loading ? (
+        <ReportsSkeleton />
+      ) : !error ? (
+        <>
+          {filteredReports.length === 0 ? (
+            <EmptyState
+              hasSearch={Boolean(search.trim())}
+              hasTypeFilter={analysisType !== 'All'}
+              hasRiskFilter={riskLevel !== 'All'}
+              onClearSearch={() => setSearch('')}
+              onResetFilters={handleResetFilters}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {filteredReports.map((report) => (
+                <ReportCard
+                  key={report.id}
+                  report={report}
+                  onView={handleViewReport}
+                  onRequestDelete={setReportPendingDelete}
+                  deletingId={deletingId}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Pagination & count */}
+          <div className="flex flex-col items-center gap-3 pt-1">
+            {totalPages > 1 && (
+              <nav
+                aria-label="Reports pagination"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5E9F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              >
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => current - 1)}
+                  className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-[12.5px] font-medium text-[#334155] transition-colors hover:bg-[#F3F5F8] disabled:cursor-not-allowed disabled:text-[#94A3B8] disabled:hover:bg-transparent"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  Previous
+                </button>
+
+                <span className="px-3 text-[12.5px] text-[#64748B]">
+                  Page <strong className="font-semibold text-[#1E2430]">{page}</strong> of{' '}
+                  <strong className="font-semibold text-[#1E2430]">{totalPages}</strong>
+                </span>
+
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((current) => current + 1)}
+                  className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-[12.5px] font-medium text-[#334155] transition-colors hover:bg-[#F3F5F8] disabled:cursor-not-allowed disabled:text-[#94A3B8] disabled:hover:bg-transparent"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </nav>
+            )}
+
+            <p className="text-center text-xs text-[#64748B]">
+              Showing <span className="font-semibold text-[#1E2430]">{filteredReports.length}</span>{' '}
+              {filteredReports.length === 1 ? 'report' : 'reports'} on this page
+              {total > 0 ? (
+                <>
+                  {' '}
+                  out of <span className="font-semibold text-[#1E2430]">{total}</span> saved{' '}
+                  {total === 1 ? 'report' : 'reports'}
+                </>
+              ) : null}
+            </p>
+          </div>
+        </>
+      ) : null}
+
+      <ReportDetailPanel
+        report={selectedReport}
+        loading={detailLoading}
+        error={detailError}
+        onClose={handleCloseDetail}
+        onRequestDelete={setReportPendingDelete}
+        deletingId={deletingId}
+      />
+
+      <DeleteConfirmModal
+        report={reportPendingDelete}
+        isDeleting={Boolean(
+          reportPendingDelete && deletingId === reportPendingDelete.id
+        )}
+        onCancel={() => {
+          if (!deletingId) setReportPendingDelete(null);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

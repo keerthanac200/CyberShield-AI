@@ -3,18 +3,18 @@ import { useBackendHealth } from '../hooks/useBackendHealth.js';
 
 const STATUS_STYLES = {
   checking: {
-    pill: 'border-[#EAD9AE] bg-[#FCF8EC] text-[#8C6214]',
-    dot: 'bg-[#C28B20] animate-pulse',
+    pill: 'border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]',
+    dot: 'bg-[#C29638] animate-pulse',
     label: 'API Checking',
   },
   online: {
-    pill: 'border-[#C5E0D0] bg-[#F1F8F4] text-[#1D6B48]',
-    dot: 'bg-[#2A855C]',
+    pill: 'border-[#CBE3D7] bg-[#F0F7F4] text-[#246348]',
+    dot: 'bg-[#3F8F6B]',
     label: 'API Online',
   },
   offline: {
-    pill: 'border-[#EFCACA] bg-[#FDF2F2] text-[#A62626]',
-    dot: 'bg-[#C53030]',
+    pill: 'border-[#E6C2C2] bg-[#FAEDED] text-[#872B2B]',
+    dot: 'bg-[#B84A4A]',
     label: 'API Offline',
   },
 };
@@ -26,7 +26,7 @@ export default function BackendStatusBadge({ className = '', showRetry = false }
   return (
     <div className={`inline-flex items-center gap-1.5 ${className}`}>
       <span
-        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium whitespace-nowrap ${cfg.pill}`}
+        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap ${cfg.pill}`}
         title={
           status === 'online'
             ? 'CyberShield AI backend health check passed'
@@ -48,7 +48,7 @@ export default function BackendStatusBadge({ className = '', showRetry = false }
         <button
           type="button"
           onClick={refresh}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E6E5DF] bg-white text-[#4B5565] transition-colors hover:bg-[#F3F1EB] hover:text-[#202938] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#315E91]/40"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E9F0] bg-white text-[#475569] transition-colors hover:bg-[#F3F5F8] hover:text-[#1E2430] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
           aria-label="Retry backend health check"
           title="Retry connection"
         >
