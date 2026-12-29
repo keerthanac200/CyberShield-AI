@@ -83,7 +83,14 @@ class MessageAnalysisRequest(BaseModel):
         ...,
         min_length=1,
         max_length=MAX_MESSAGE_LENGTH,
-        description="Suspicious SMS, WhatsApp, email, job offer, or URL text.",
+        description=(
+            "Suspicious SMS, WhatsApp, email, job offer, or URL text in English, "
+            "Kannada, Hindi, Tamil, Telugu, Romanised regional, or code-mixed form."
+        ),
+    )
+    language_hint: LanguageCode | None = Field(
+        default=None,
+        description="Optional client hint for the message language (e.g., en, kn, hi, ta, te).",
     )
 
     @field_validator("message")
@@ -103,6 +110,18 @@ class AnalysisProvider(str, Enum):
     RULE_BASED = "rule_based"
 
 
+class LanguageCode(str, Enum):
+    """Supported primary/detected language classifications for scam analysis."""
+
+    EN = "en"
+    KN = "kn"
+    HI = "hi"
+    TA = "ta"
+    TE = "te"
+    MIXED = "mixed"
+    UNKNOWN = "unknown"
+
+
 class ScamAnalysisResult(BaseModel):
     """Normalized output returned by the centralized AI analysis service."""
 
@@ -114,6 +133,18 @@ class ScamAnalysisResult(BaseModel):
     analysis_provider: AnalysisProvider
     is_fallback: bool
     disclaimer: str
+    detected_language: LanguageCode | None = Field(
+        default=None,
+        description="Detected primary language (en, kn, hi, ta, te, mixed, or unknown).",
+    )
+    is_romanized: bool = Field(
+        default=False,
+        description="True when a regional language was detected in Roman/Latin script.",
+    )
+    detected_languages: list[LanguageCode] = Field(
+        default_factory=list,
+        description="All detected languages present in the message (useful for code-mixed text).",
+    )
 
 
 class MessageAnalysisResponse(BaseModel):
@@ -132,6 +163,9 @@ class MessageAnalysisResponse(BaseModel):
     analysis_provider: AnalysisProvider
     is_fallback: bool
     disclaimer: str
+    detected_language: LanguageCode | None = None
+    is_romanized: bool = False
+    detected_languages: list[LanguageCode] = Field(default_factory=list)
 
 
 class ScreenshotAnalysisResponse(BaseModel):
@@ -165,6 +199,9 @@ class ScreenshotAnalysisResponse(BaseModel):
     )
     is_fallback: bool = False
     disclaimer: str
+    detected_language: LanguageCode | None = None
+    is_romanized: bool = False
+    detected_languages: list[LanguageCode] = Field(default_factory=list)
 
 
 class EmergencyAssistanceResponse(BaseModel):

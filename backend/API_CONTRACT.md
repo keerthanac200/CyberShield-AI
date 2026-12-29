@@ -32,6 +32,7 @@ Configured in `backend/app/main.py` via `ALLOWED_ORIGINS`:
 | `SeverityLevel` | `"low"`, `"medium"`, `"high"`, `"critical"` |
 | `UrlAction` | `"allow"`, `"warn"`, `"block"` |
 | `AnalysisProvider` | `"gemini"`, `"rule_based"` |
+| `LanguageCode` | `"en"`, `"kn"`, `"hi"`, `"ta"`, `"te"`, `"mixed"`, `"unknown"` |
 | `EmergencyCategory` | `"financial_fraud"`, `"phishing"`, `"otp_shared"`, `"account_hacked"`, `"identity_theft"`, `"online_shopping_scam"`, `"cyberbullying"`, `"suspicious_app"` |
 | `IncidentType` | `"clicked_link"`, `"entered_personal_info"`, `"shared_password"`, `"shared_otp"`, `"shared_bank_details"`, `"downloaded_file"`, `"downloaded_app"`, `"granted_remote_access"`, `"transferred_money"`, `"unsure"` |
 
@@ -121,13 +122,15 @@ Host: 127.0.0.1:8000
 ## 3. Scam Message Analyzer
 
 - **Method & Path:** `POST /api/v1/analyze/message`
-- **Purpose:** Analyze suspicious SMS, WhatsApp, email, job offer, or URL text using the centralized AI service (Google Gemini via HTTPX with automatic rule-based fallback).
+- **Purpose:** Analyze suspicious SMS, WhatsApp, email, job offer, or URL text in **English, Kannada, Hindi, Tamil, Telugu, Romanised regional forms (Kanglish, Hinglish, Tanglish, Teluglish), or code-mixed text** using the centralized AI service (Google Gemini via HTTPX with automatic multilingual rule-based fallback).
 - **Accepted Content Types:** `application/json`
 - **Required Request Fields:**
   - `message` (`string`, trimmed length `1`–`5000`, must not be blank/whitespace-only)
-- **Optional Request Fields:** None.
+- **Optional Request Fields:**
+  - `language_hint` (`LanguageCode | null`, default `null`) — optional advisory hint (`"en"`, `"kn"`, `"hi"`, `"ta"`, `"te"`, `"mixed"`, `"unknown"`). Existing requests omitting this field remain 100% compatible.
+- **Note on Explanations:** Suspicious indicators, explanations, and recommended actions are returned in English by default. Unknown/unrecognised languages are never classified as guaranteed safe.
 - **Possible Error Status Codes:**
-  - `422` — Missing `message`, empty/whitespace-only `message`, or exceeds `5000` characters.
+  - `422` — Missing `message`, empty/whitespace-only `message`, invalid `language_hint`, or exceeds `5000` characters.
   - `500` — Unexpected internal error (safe generic message).
 
 ### Example Request
@@ -148,6 +151,9 @@ Host: 127.0.0.1:8000
 - `analysis_provider` (`AnalysisProvider`: `"gemini"` or `"rule_based"`)
 - `is_fallback` (`boolean`) — `true` if Gemini was unconfigured or failed and rule-based fallback ran
 - `disclaimer` (`string`) — uncertainty disclaimer
+- `detected_language` (`LanguageCode | null`) — primary detected language (`"en"`, `"kn"`, `"hi"`, `"ta"`, `"te"`, `"mixed"`, or `"unknown"`)
+- `is_romanized` (`boolean`) — `true` when regional-language text was detected in Latin/Roman script
+- `detected_languages` (`LanguageCode[]`) — all detected languages (useful for code-mixed text)
 
 ### Example Response (`200 OK`, rule-based fallback)
 ```json
@@ -213,6 +219,9 @@ curl -X POST http://127.0.0.1:8000/api/v1/analyze/screenshot \
 - `analysis_provider` (`AnalysisProvider | null`) — `null` when AI analysis did not run
 - `is_fallback` (`boolean`)
 - `disclaimer` (`string`)
+- `detected_language` (`LanguageCode | null`) — `null` when no readable text was extracted *(note: bundled RapidOCR PP-OCRv6 models primarily support Latin/English/CJK scripts, so native Indic-script screenshots are not yet reliably extracted, while Romanised regional screenshots work via `analyze_text()`)*
+- `is_romanized` (`boolean`)
+- `detected_languages` (`LanguageCode[]`)
 
 ### Example Response (`200 OK`, no readable text)
 ```json

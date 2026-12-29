@@ -99,4 +99,7 @@ async def analyze_screenshot(
         analysis_provider=analysis.analysis_provider,
         is_fallback=analysis.is_fallback,
         disclaimer=UNCERTAINTY_DISCLAIMER,
+        detected_language=analysis.detected_language,
+        is_romanized=analysis.is_romanized,
+        detected_languages=analysis.detected_languages,
     )

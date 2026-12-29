@@ -3,7 +3,26 @@
 import re
 from dataclasses import dataclass
 
-from app.models.schemas import AnalysisProvider, RiskLevel, ScamAnalysisResult
+from app.models.schemas import AnalysisProvider, LanguageCode, RiskLevel, ScamAnalysisResult
+from app.services.language_detector import (
+    LanguageDetectionResult,
+    detect_language,
+    normalize_text_nfc,
+)
+from app.services.multilingual_rules import (
+    CAT_ADVANCE_PAYMENT,
+    CAT_BANKING,
+    CAT_CASHBACK,
+    CAT_CLICK_CTA,
+    CAT_CREDENTIALS,
+    CAT_INSTALL_APP,
+    CAT_JOB_INVESTMENT,
+    CAT_KYC_BLOCK,
+    CAT_OTP,
+    CAT_PRIZE_LOTTERY,
+    CAT_URGENCY,
+    MULTILINGUAL_RULES,
+)
 
 UNCERTAINTY_DISCLAIMER = (
     "Automated analysis is probabilistic and cannot guarantee that a message is "
@@ -18,6 +37,7 @@ _MIN_RISK_SCORE = 0
 class _Rule:
     """Weighted regex detection rule with user-facing explanation and advice."""
 
+    category: str
     indicator: str
     weight: int
     pattern: re.Pattern[str]
@@ -78,6 +98,7 @@ _COMBO_INDICATOR = (
 
 _RULES: tuple[_Rule, ...] = (
     _Rule(
+        category=CAT_OTP,
         indicator="Requests an OTP or one-time verification code",
         weight=35,
         pattern=re.compile(
@@ -88,6 +109,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Never share OTPs or verification codes with anyone.",
     ),
     _Rule(
+        category=CAT_CREDENTIALS,
         indicator="Requests a password, PIN, or login credentials",
         weight=35,
         pattern=re.compile(
@@ -97,6 +119,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Do not enter or share passwords, PINs, or CVVs via links or messages.",
     ),
     _Rule(
+        category=CAT_BANKING,
         indicator="Requests sensitive banking or card details",
         weight=30,
         pattern=re.compile(
@@ -107,6 +130,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Never share bank account, card, or UPI credentials through unverified messages.",
     ),
     _Rule(
+        category=CAT_INSTALL_APP,
         indicator="Requests to install an unknown app or remote-access tool",
         weight=35,
         pattern=re.compile(
@@ -116,6 +140,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Do not install APK files or remote-access apps requested by strangers.",
     ),
     _Rule(
+        category=CAT_KYC_BLOCK,
         indicator="Fake account-blocking, KYC, or suspension warning",
         weight=25,
         pattern=re.compile(
@@ -126,6 +151,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Verify account or KYC alerts directly inside the official app or website.",
     ),
     _Rule(
+        category=CAT_ADVANCE_PAYMENT,
         indicator="Requests advance payment or urgent money transfer",
         weight=28,
         pattern=re.compile(
@@ -136,6 +162,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Do not transfer money or pay advance fees to unverified contacts or recruiters.",
     ),
     _Rule(
+        category=CAT_PRIZE_LOTTERY,
         indicator="Prize, lottery, or unrealistic reward claim",
         weight=25,
         pattern=re.compile(
@@ -145,6 +172,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Be skeptical of unexpected prize or lottery wins; never pay to claim a reward.",
     ),
     _Rule(
+        category=CAT_CASHBACK,
         indicator=_CASHBACK_INDICATOR,
         weight=16,
         pattern=re.compile(
@@ -156,6 +184,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Check cashback or reward offers directly inside the official app instead of following message links.",
     ),
     _Rule(
+        category=CAT_URGENCY,
         indicator=_URGENCY_INDICATOR,
         weight=18,
         pattern=re.compile(
@@ -169,6 +198,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Pause and verify independently instead of reacting to urgent deadlines, limited-time offers, or threats.",
     ),
     _Rule(
+        category=CAT_CLICK_CTA,
         indicator=_CLICK_CTA_INDICATOR,
         weight=14,
         pattern=re.compile(
@@ -178,6 +208,7 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Avoid clicking or tapping urgent link prompts; navigate to official websites or apps manually.",
     ),
     _Rule(
+        category="suspicious_link",
         indicator=_SUSPICIOUS_LINK_INDICATOR,
         weight=22,
         pattern=re.compile(
@@ -191,12 +222,14 @@ _RULES: tuple[_Rule, ...] = (
         recommendation="Avoid opening shortened, obfuscated, unencrypted (HTTP), IP-based, or unfamiliar links.",
     ),
     _Rule(
+        category="generic_https_link",
         indicator="Contains a generic web link (not proof of a scam by itself)",
         weight=5,
         pattern=re.compile(r"https://\S+", re.IGNORECASE),
         recommendation="Check the link domain carefully and visit official sites by typing the address manually.",
     ),
     _Rule(
+        category=CAT_JOB_INVESTMENT,
         indicator="Mentions a guaranteed return, task job, or easy-money offer",
         weight=18,
         pattern=re.compile(
@@ -220,24 +253,48 @@ def score_to_risk_level(score: int) -> RiskLevel:
     return RiskLevel.LOW
 
 
-def analyze_with_rules(text: str, *, is_fallback: bool = True) -> ScamAnalysisResult:
-    """Analyze message text using explainable regex rules and weighted scoring."""
+def analyze_with_rules(
+    text: str,
+    *,
+    is_fallback: bool = True,
+    language_info: LanguageDetectionResult | None = None,
+    language_hint: LanguageCode | None = None,
+) -> ScamAnalysisResult:
+    """Analyze English, Indic, Romanised, and code-mixed text with deduplicated categories."""
+    normalized_text = normalize_text_nfc(text)
+    lang = language_info if language_info is not None else detect_language(
+        normalized_text, language_hint=language_hint
+    )
+
     matched_indicators: list[str] = []
+    matched_categories: set[str] = set()
     recommendations: list[str] = []
     total_score = 0
     has_suspicious_link = False
 
+    # 1. Run existing English rules first to preserve exact English behavior and scores.
     for rule in _RULES:
-        # Avoid double-counting the generic HTTPS link rule when a stronger link rule matched.
         if rule.weight == 5 and has_suspicious_link:
             continue
-        if rule.pattern.search(text):
+        if rule.pattern.search(normalized_text):
+            matched_categories.add(rule.category)
             matched_indicators.append(rule.indicator)
             total_score += rule.weight
             if rule.recommendation not in recommendations:
                 recommendations.append(rule.recommendation)
             if rule.indicator == _SUSPICIOUS_LINK_INDICATOR:
                 has_suspicious_link = True
+
+    # 2. Run regional native-script & Romanised rules only for categories not already matched.
+    for mrule in MULTILINGUAL_RULES:
+        if mrule.category in matched_categories:
+            continue
+        if mrule.pattern.search(normalized_text):
+            matched_categories.add(mrule.category)
+            matched_indicators.append(mrule.indicator)
+            total_score += mrule.weight
+            if mrule.recommendation not in recommendations:
+                recommendations.append(mrule.recommendation)
 
     # Escalate when a cashback/reward lure, shortened/suspicious link, and urgency/click-CTA combine.
     indicator_set = set(matched_indicators)
@@ -262,6 +319,14 @@ def analyze_with_rules(text: str, *, is_fallback: bool = True) -> ScamAnalysisRe
             f"Rule-based analysis detected {count} potential scam {indicator_word} "
             f"(score {score}/100, {risk_level.value} risk). Review the listed patterns carefully."
         )
+    elif lang.primary == LanguageCode.UNKNOWN:
+        explanation = (
+            "Rule-based analysis could not recognise the language and did not detect known scam patterns. "
+            "An unrecognised language or missing indicators does not guarantee the message is safe."
+        )
+        recommendations.append(
+            "Verify the sender through an official channel before clicking links, replying, or sharing information."
+        )
     else:
         explanation = (
             "Rule-based analysis did not detect common scam phrases in this message. "
@@ -285,4 +350,7 @@ def analyze_with_rules(text: str, *, is_fallback: bool = True) -> ScamAnalysisRe
         analysis_provider=AnalysisProvider.RULE_BASED,
         is_fallback=is_fallback,
         disclaimer=UNCERTAINTY_DISCLAIMER,
+        detected_language=lang.primary,
+        is_romanized=lang.is_romanized,
+        detected_languages=list(lang.detected_languages),
     )

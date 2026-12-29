@@ -15,7 +15,7 @@ router = APIRouter(prefix="/analyze", tags=["Scam Message Analyzer"])
 )
 async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisResponse:
     """Analyze submitted message text using Gemini or rule-based fallback."""
-    result = await analyze_text(payload.message)
+    result = await analyze_text(payload.message, language_hint=payload.language_hint)
     return MessageAnalysisResponse(
         success=True,
         is_placeholder=False,
@@ -27,4 +27,7 @@ async def analyze_message(payload: MessageAnalysisRequest) -> MessageAnalysisRes
         analysis_provider=result.analysis_provider,
         is_fallback=result.is_fallback,
         disclaimer=result.disclaimer,
+        detected_language=result.detected_language,
+        is_romanized=result.is_romanized,
+        detected_languages=result.detected_languages,
     )
