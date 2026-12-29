@@ -69,6 +69,7 @@ class TestBaseApp(unittest.TestCase):
                 "/api/v1/analyze/message",
                 "/api/v1/analyze/screenshot",
                 "/api/v1/analyze/url",
+                "/api/v1/chat",
                 "/api/v1/emergency/{category}",
                 "/api/v1/incident/what-if-clicked",
             },

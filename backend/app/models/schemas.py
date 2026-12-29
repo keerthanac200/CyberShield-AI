@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field, field_validator
 MAX_MESSAGE_LENGTH = 5000
 MAX_INCIDENT_DETAILS_LENGTH = 2000
 MAX_URL_LENGTH = 2048
+MAX_CHAT_MESSAGE_LENGTH = 1500
+MAX_CHAT_HISTORY_ITEMS = 10
 _BIDI_CONTROL_CHARS = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
@@ -353,4 +355,97 @@ class IncidentHelpResponse(BaseModel):
     what_not_to_do: list[str]
     evidence_to_preserve: list[str]
     official_contacts: list[OfficialResource]
+    disclaimer: str
+
+
+class ChatRole(str, Enum):
+    """Allowed speaker roles in student chatbot conversation history."""
+
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ChatTopic(str, Enum):
+    """Supported student cyber safety chatbot topic categories."""
+
+    SCAMS_PHISHING = "scams_phishing"
+    INTERNSHIP_JOB = "internship_job"
+    SCHOLARSHIP_FRAUD = "scholarship_fraud"
+    OTP_BANKING = "otp_banking"
+    SUSPICIOUS_LINKS = "suspicious_links"
+    SOCIAL_MEDIA_SECURITY = "social_media_security"
+    FINANCIAL_CYBERCRIME = "financial_cybercrime"
+    GENERAL_SAFETY = "general_safety"
+
+
+def _validate_safe_chat_text(value: str, field_label: str) -> str:
+    """Trim chat text and reject blank, control, or Unicode BiDi override strings."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_label} must not be empty or whitespace only.")
+    for ch in cleaned:
+        code = ord(ch)
+        if (code < 32 and ch not in {"\n", "\r", "\t"}) or code == 127 or ch in _BIDI_CONTROL_CHARS:
+            raise ValueError(
+                f"{field_label} must not contain unsafe control or bidirectional override characters."
+            )
+    return cleaned
+
+
+class ChatHistoryItem(BaseModel):
+    """Bounded prior conversation turn passed as untrusted context."""
+
+    role: ChatRole
+    content: str = Field(..., min_length=1, max_length=MAX_CHAT_MESSAGE_LENGTH)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        return _validate_safe_chat_text(value, "Chat history content")
+
+
+class ChatRequest(BaseModel):
+    """Request payload for the CyberShield AI student cyber safety chatbot."""
+
+    message: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_CHAT_MESSAGE_LENGTH,
+        description=(
+            "Student question about online safety, scams, internships, scholarships, "
+            "OTP/banking fraud, suspicious links, social media security, or cybercrime."
+        ),
+    )
+    history: list[ChatHistoryItem] = Field(
+        default_factory=list,
+        max_length=MAX_CHAT_HISTORY_ITEMS,
+        description="Optional recent conversation turns (up to 10 items).",
+    )
+    language_hint: LanguageCode | None = Field(
+        default=None,
+        description="Optional language hint (en, kn, hi, ta, te, mixed, or unknown).",
+    )
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        return _validate_safe_chat_text(value, "Chat message")
+
+
+class ChatResponse(BaseModel):
+    """Response payload for the CyberShield AI student cyber safety chatbot."""
+
+    success: bool = True
+    reply: str
+    topic: ChatTopic
+    next_steps: list[str] = Field(default_factory=list)
+    official_contacts: list[OfficialResource] = Field(default_factory=list)
+    official_resources: list[OfficialResource] = Field(default_factory=list)
+    suggested_questions: list[str] = Field(default_factory=list)
+    detected_language: LanguageCode | None = None
+    is_romanized: bool = False
+    detected_languages: list[LanguageCode] = Field(default_factory=list)
+    emergency_guidance_included: bool = False
+    analysis_provider: AnalysisProvider
+    is_fallback: bool = False
     disclaimer: str

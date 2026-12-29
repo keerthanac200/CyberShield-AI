@@ -495,3 +495,76 @@ Host: 127.0.0.1:8000
 - Local emulator base URL: `http://10.0.2.2:8000` (with `uvicorn --host 0.0.0.0` in debug only).
 - Native OkHttp/Retrofit requests do not require browser CORS changes; keep scanning strictly in native Kotlin rather than calling backend APIs from WebView JavaScript.
 - Enforce HTTPS in release builds via Android `network_security_config.xml`.
+
+---
+
+## 8. AI Cyber Safety Chatbot (Students)
+
+- **Method & Path:** `POST /api/v1/chat`
+- **Purpose:** Answer student cybersecurity questions about online scams/phishing, fake internships/job offers, scholarship fraud, OTP/banking fraud, suspicious links, social media account security, financial cybercrime, and general online safety.
+- **AI Provider & Fallback:** Reuses the single shared Gemini client (`chat_with_gemini` in `gemini_service.py`) with prompt-injection fencing (`<UNTRUSTED_USER_QUESTION>` and `<UNTRUSTED_CHAT_HISTORY>`). Automatically falls back to beginner-friendly topic-specific guidance if Gemini is unconfigured, disabled, rate-limited, times out, or returns malformed JSON.
+- **Safety & Privacy:** Never guarantees that a link, offer, scholarship, or message is safe without verification; never asks for OTPs/PINs/passwords/CVVs; never exposes API keys; never logs raw user messages or history; always attaches verified India emergency resources (`1930` and `https://cybercrime.gov.in/`) when financial cybercrime or OTP/banking fraud is detected.
+- **Languages:** Supports English, Kannada, Hindi, Tamil, Telugu, Romanised regional text, and code-mixed inputs via `detect_language()`.
+- **Accepted Content Types:** `application/json`
+- **Required Request Fields:**
+  - `message` (`string`, trimmed length `1`–`1500`, rejects blank strings, unsafe control characters, and Unicode BiDi override characters such as `U+202E`)
+- **Optional Request Fields:**
+  - `history` (`ChatHistoryItem[]`, max `10` items) — each item has `role` (`"user"` or `"assistant"`) and `content` (`string`, `1`–`1500` chars)
+  - `language_hint` (`LanguageCode | null`, default `null`)
+- **Possible Error Status Codes:**
+  - `422` — Missing/blank/oversized `message`, control or BiDi characters, >`10` history items, invalid history `role`, or invalid `language_hint`.
+  - `500` — Unexpected internal error (safe generic message).
+
+### Example Request
+```json
+{
+  "message": "A recruiter on Telegram asked for a Rs 999 registration fee for an internship. Is this safe?",
+  "history": [],
+  "language_hint": "en"
+}
+```
+
+### Successful Response Schema (`200 OK`)
+- `success` (`boolean`) — `true`
+- `reply` (`string`) — beginner-friendly answer
+- `topic` (`ChatTopic`: `"scams_phishing"`, `"internship_job"`, `"scholarship_fraud"`, `"otp_banking"`, `"suspicious_links"`, `"social_media_security"`, `"financial_cybercrime"`, or `"general_safety"`)
+- `next_steps` (`string[]`) — practical student actions
+- `official_contacts` (`OfficialResource[]`) — includes verified `1930` helpline when `emergency_guidance_included` is `true`
+- `official_resources` (`OfficialResource[]`) — includes verified `https://cybercrime.gov.in/` portal when `emergency_guidance_included` is `true`
+- `suggested_questions` (`string[]`) — helpful follow-up prompts
+- `detected_language` (`LanguageCode | null`)
+- `is_romanized` (`boolean`)
+- `detected_languages` (`LanguageCode[]`)
+- `emergency_guidance_included` (`boolean`)
+- `analysis_provider` (`AnalysisProvider`: `"gemini"` or `"rule_based"`)
+- `is_fallback` (`boolean`) — `true` when rule-based fallback handled the reply
+- `disclaimer` (`string`)
+
+### Example Response (`200 OK`, rule-based fallback)
+```json
+{
+  "success": true,
+  "reply": "Fake internship and job offers commonly promise high pay for simple tasks, contact students on WhatsApp or Telegram, or ask for a 'registration', 'training', or 'security deposit' fee. No legitimate internship or offer can be guaranteed safe without verifying the company directly.",
+  "topic": "internship_job",
+  "next_steps": [
+    "Never pay registration, kit, deposit, or document-verification fees for an internship or job.",
+    "Verify the recruiter's email domain and confirm the opening on the company's official careers page or college placement cell.",
+    "Do not share Aadhaar/PAN copies, bank credentials, or OTPs before independent verification.",
+    "If you already paid money, call 1930 (India) immediately and report at https://cybercrime.gov.in/."
+  ],
+  "official_contacts": [],
+  "official_resources": [],
+  "suggested_questions": [
+    "Is a Telegram part-time job asking for a deposit a scam?",
+    "How do I check if an internship offer letter is real?",
+    "What if I already sent money for a fake job?"
+  ],
+  "detected_language": "en",
+  "is_romanized": false,
+  "detected_languages": ["en"],
+  "emergency_guidance_included": false,
+  "analysis_provider": "rule_based",
+  "is_fallback": true,
+  "disclaimer": "CyberShield AI provides educational cyber-safety guidance and cannot verify live links, recruiters, scholarships, or messages as guaranteed safe. Never share OTPs, passwords, PINs, CVVs, or full card details with this chatbot or anyone else."
+}
+```
