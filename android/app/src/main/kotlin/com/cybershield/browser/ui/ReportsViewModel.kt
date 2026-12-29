@@ -8,6 +8,7 @@ import com.cybershield.browser.data.ReportSummary
 import com.cybershield.browser.data.ReportSummaryItem
 import com.cybershield.browser.data.ReportsOutcome
 import com.cybershield.browser.data.ReportsRepository
+import com.cybershield.browser.data.ScanAction
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Immutable UI state for the client-scoped Security Reports screens.
+ * Live URL security dashboard statistics computed strictly from backend summary
+ * and actual saved URL report records (zero hardcoded or sample numbers).
+ */
+data class DashboardStats(
+    val websitesScanned: Int,
+    val safeWebsites: Int?,
+    val suspiciousWebsites: Int?,
+    val blockedThreats: Int?,
+    val actionBreakdownComplete: Boolean,
+)
+
+/**
+ * Immutable UI state for both the Home Dashboard and Browsing History screens.
  */
 data class ReportsUiState(
     val isLoading: Boolean = false,
@@ -41,6 +54,12 @@ data class ReportsUiState(
     val isDeleting: Boolean = false,
     val statusMessage: String? = null,
     val isStatusError: Boolean = false,
+    // Home dashboard state (strictly real backend URL records)
+    val isDashboardLoading: Boolean = false,
+    val dashboardStats: DashboardStats? = null,
+    val recentActivity: List<ReportSummaryItem> = emptyList(),
+    val dashboardOffline: Boolean = false,
+    val dashboardError: String? = null,
 ) {
     val canLoadMore: Boolean
         get() = !isLoading && !isRefreshing && !isLoadingMore && currentPage < totalPages
@@ -50,8 +69,8 @@ data class ReportsUiState(
 }
 
 /**
- * Manages client-scoped saved analysis reports (list, summary, filters,
- * pagination, detail view, and explicit-confirmation deletion).
+ * Manages client-scoped saved analysis reports ("Browsing History") and the
+ * live Home Dashboard statistics & recent activity.
  */
 class ReportsViewModel(
     private val repository: ReportsRepository,
@@ -62,6 +81,174 @@ class ReportsViewModel(
 
     private var listJob: Job? = null
     private var detailJob: Job? = null
+    private var dashboardJob: Job? = null
+
+    /**
+     * Fetches authoritative URL summary totals and computes exact ALLOW / WARN / BLOCK
+     * counts from all saved URL report pages (up to [MAX_DASHBOARD_PAGES] pages).
+     * Never presents incomplete pagination counts as complete statistics.
+     */
+    fun loadDashboard(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _uiState.value.isDashboardLoading) return
+        dashboardJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isDashboardLoading = true,
+                dashboardOffline = false,
+                dashboardError = null,
+            )
+        }
+
+        dashboardJob = viewModelScope.launch {
+            val summaryDeferred = async {
+                repository.fetchSummary(analysisType = AnalysisType.URL)
+            }
+            val firstPageDeferred = async {
+                repository.fetchReports(
+                    analysisType = AnalysisType.URL,
+                    riskLevel = null,
+                    page = 1,
+                    pageSize = DASHBOARD_PAGE_SIZE,
+                )
+            }
+
+            val summaryOutcome = summaryDeferred.await()
+            val firstPageOutcome = firstPageDeferred.await()
+
+            when (summaryOutcome) {
+                is ReportsOutcome.Offline -> {
+                    _uiState.update {
+                        it.copy(
+                            isDashboardLoading = false,
+                            dashboardOffline = true,
+                            dashboardError = summaryOutcome.message,
+                        )
+                    }
+                    return@launch
+                }
+                is ReportsOutcome.Timeout -> {
+                    _uiState.update {
+                        it.copy(
+                            isDashboardLoading = false,
+                            dashboardOffline = false,
+                            dashboardError = summaryOutcome.message,
+                        )
+                    }
+                    return@launch
+                }
+                is ReportsOutcome.ServiceUnavailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isDashboardLoading = false,
+                            dashboardOffline = false,
+                            dashboardError = summaryOutcome.message,
+                        )
+                    }
+                    return@launch
+                }
+                is ReportsOutcome.NotFound -> {
+                    _uiState.update {
+                        it.copy(
+                            isDashboardLoading = false,
+                            dashboardOffline = false,
+                            dashboardError = summaryOutcome.message,
+                        )
+                    }
+                    return@launch
+                }
+                is ReportsOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isDashboardLoading = false,
+                            dashboardOffline = false,
+                            dashboardError = summaryOutcome.message,
+                        )
+                    }
+                    return@launch
+                }
+                is ReportsOutcome.Success -> Unit
+            }
+
+            val totalScanned = summaryOutcome.data.totalReports
+
+            if (firstPageOutcome !is ReportsOutcome.Success) {
+                val isOff = firstPageOutcome is ReportsOutcome.Offline
+                val errMsg = when (firstPageOutcome) {
+                    is ReportsOutcome.Offline -> firstPageOutcome.message
+                    is ReportsOutcome.Timeout -> firstPageOutcome.message
+                    is ReportsOutcome.NotFound -> firstPageOutcome.message
+                    is ReportsOutcome.ServiceUnavailable -> firstPageOutcome.message
+                    is ReportsOutcome.Error -> firstPageOutcome.message
+                    is ReportsOutcome.Success -> null
+                }
+                _uiState.update {
+                    it.copy(
+                        isDashboardLoading = false,
+                        dashboardOffline = isOff,
+                        dashboardError = errMsg,
+                    )
+                }
+                return@launch
+            }
+
+            val allUrlItems = ArrayList<ReportSummaryItem>(firstPageOutcome.data.items)
+            val totalPages = firstPageOutcome.data.totalPages
+            var complete = totalPages <= MAX_DASHBOARD_PAGES
+
+            if (complete && totalPages > 1) {
+                for (page in 2..totalPages) {
+                    when (
+                        val nextOutcome = repository.fetchReports(
+                            analysisType = AnalysisType.URL,
+                            riskLevel = null,
+                            page = page,
+                            pageSize = DASHBOARD_PAGE_SIZE,
+                        )
+                    ) {
+                        is ReportsOutcome.Success -> allUrlItems.addAll(nextOutcome.data.items)
+                        else -> {
+                            complete = false
+                            break
+                        }
+                    }
+                }
+            }
+
+            // Double-check against authoritative summary total to avoid incomplete counts.
+            val uniqueItems = allUrlItems.distinctBy { it.id }
+            if (uniqueItems.size != totalScanned) {
+                complete = false
+            }
+
+            val stats = if (complete) {
+                DashboardStats(
+                    websitesScanned = totalScanned,
+                    safeWebsites = uniqueItems.count { it.urlAction == ScanAction.ALLOW },
+                    suspiciousWebsites = uniqueItems.count { it.urlAction == ScanAction.WARN },
+                    blockedThreats = uniqueItems.count { it.urlAction == ScanAction.BLOCK },
+                    actionBreakdownComplete = true,
+                )
+            } else {
+                DashboardStats(
+                    websitesScanned = totalScanned,
+                    safeWebsites = null,
+                    suspiciousWebsites = null,
+                    blockedThreats = null,
+                    actionBreakdownComplete = false,
+                )
+            }
+
+            _uiState.update {
+                it.copy(
+                    isDashboardLoading = false,
+                    dashboardStats = stats,
+                    recentActivity = uniqueItems.take(MAX_RECENT_ACTIVITY),
+                    dashboardOffline = false,
+                    dashboardError = null,
+                )
+            }
+        }
+    }
 
     fun loadInitialOrRefresh(forceRefresh: Boolean = false) {
         val state = _uiState.value
@@ -137,43 +324,23 @@ class ReportsViewModel(
                 }
 
                 is ReportsOutcome.Offline -> _uiState.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(isLoadingMore = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.Timeout -> _uiState.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(isLoadingMore = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.NotFound -> _uiState.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(isLoadingMore = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.ServiceUnavailable -> _uiState.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(isLoadingMore = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.Error -> _uiState.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(isLoadingMore = false, statusMessage = outcome.message, isStatusError = true)
                 }
             }
         }
@@ -205,43 +372,23 @@ class ReportsViewModel(
                 }
 
                 is ReportsOutcome.Offline -> _uiState.update {
-                    it.copy(
-                        isLoadingDetail = false,
-                        detailOffline = true,
-                        detailError = outcome.message,
-                    )
+                    it.copy(isLoadingDetail = false, detailOffline = true, detailError = outcome.message)
                 }
 
                 is ReportsOutcome.Timeout -> _uiState.update {
-                    it.copy(
-                        isLoadingDetail = false,
-                        detailOffline = false,
-                        detailError = outcome.message,
-                    )
+                    it.copy(isLoadingDetail = false, detailOffline = false, detailError = outcome.message)
                 }
 
                 is ReportsOutcome.NotFound -> _uiState.update {
-                    it.copy(
-                        isLoadingDetail = false,
-                        detailOffline = false,
-                        detailError = outcome.message,
-                    )
+                    it.copy(isLoadingDetail = false, detailOffline = false, detailError = outcome.message)
                 }
 
                 is ReportsOutcome.ServiceUnavailable -> _uiState.update {
-                    it.copy(
-                        isLoadingDetail = false,
-                        detailOffline = false,
-                        detailError = outcome.message,
-                    )
+                    it.copy(isLoadingDetail = false, detailOffline = false, detailError = outcome.message)
                 }
 
                 is ReportsOutcome.Error -> _uiState.update {
-                    it.copy(
-                        isLoadingDetail = false,
-                        detailOffline = false,
-                        detailError = outcome.message,
-                    )
+                    it.copy(isLoadingDetail = false, detailOffline = false, detailError = outcome.message)
                 }
             }
         }
@@ -288,6 +435,7 @@ class ReportsViewModel(
                         val closingDetail = current.selectedReportId == deletedId
                         current.copy(
                             items = updatedItems,
+                            recentActivity = current.recentActivity.filterNot { it.id == deletedId },
                             totalCount = (current.totalCount - 1).coerceAtLeast(0),
                             pendingDeleteReportId = null,
                             isDeleting = false,
@@ -295,11 +443,12 @@ class ReportsViewModel(
                             selectedDetail = if (closingDetail) null else current.selectedDetail,
                             detailError = if (closingDetail) null else current.detailError,
                             detailOffline = if (closingDetail) false else current.detailOffline,
-                            statusMessage = "Report deleted.",
+                            statusMessage = "Record deleted.",
                             isStatusError = false,
                         )
                     }
                     refreshSummaryQuietly()
+                    loadDashboard(forceRefresh = true)
                 }
 
                 is ReportsOutcome.NotFound -> {
@@ -307,51 +456,33 @@ class ReportsViewModel(
                         val closingDetail = current.selectedReportId == reportId
                         current.copy(
                             items = current.items.filterNot { it.id == reportId },
+                            recentActivity = current.recentActivity.filterNot { it.id == reportId },
                             pendingDeleteReportId = null,
                             isDeleting = false,
                             selectedReportId = if (closingDetail) null else current.selectedReportId,
                             selectedDetail = if (closingDetail) null else current.selectedDetail,
-                            statusMessage = "This report was already deleted.",
+                            statusMessage = "This record was already deleted.",
                             isStatusError = false,
                         )
                     }
                     refreshSummaryQuietly()
+                    loadDashboard(forceRefresh = true)
                 }
 
                 is ReportsOutcome.Offline -> _uiState.update {
-                    it.copy(
-                        pendingDeleteReportId = null,
-                        isDeleting = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(pendingDeleteReportId = null, isDeleting = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.Timeout -> _uiState.update {
-                    it.copy(
-                        pendingDeleteReportId = null,
-                        isDeleting = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(pendingDeleteReportId = null, isDeleting = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.ServiceUnavailable -> _uiState.update {
-                    it.copy(
-                        pendingDeleteReportId = null,
-                        isDeleting = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(pendingDeleteReportId = null, isDeleting = false, statusMessage = outcome.message, isStatusError = true)
                 }
 
                 is ReportsOutcome.Error -> _uiState.update {
-                    it.copy(
-                        pendingDeleteReportId = null,
-                        isDeleting = false,
-                        statusMessage = outcome.message,
-                        isStatusError = true,
-                    )
+                    it.copy(pendingDeleteReportId = null, isDeleting = false, statusMessage = outcome.message, isStatusError = true)
                 }
             }
         }
@@ -386,7 +517,6 @@ class ReportsViewModel(
                 )
             }
             val summaryDeferred = async {
-                // Keep dashboard summary global so users always see real totals across types.
                 repository.fetchSummary(analysisType = null)
             }
 
@@ -461,5 +591,11 @@ class ReportsViewModel(
         if (summaryOutcome is ReportsOutcome.Success) {
             _uiState.update { it.copy(summary = summaryOutcome.data) }
         }
+    }
+
+    companion object {
+        const val DASHBOARD_PAGE_SIZE = 100
+        const val MAX_DASHBOARD_PAGES = 5
+        const val MAX_RECENT_ACTIVITY = 5
     }
 }

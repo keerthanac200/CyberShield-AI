@@ -1,8 +1,10 @@
 package com.cybershield.browser.ui.components
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,7 +49,9 @@ import com.cybershield.browser.R
 import com.cybershield.browser.data.AnalysisType
 import com.cybershield.browser.data.ReportSummary
 import com.cybershield.browser.data.ReportSummaryItem
+import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.ui.ReportsUiState
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 private val RISK_LEVEL_FILTERS = listOf(
     null to "All",
@@ -57,10 +63,11 @@ private val RISK_LEVEL_FILTERS = listOf(
 
 @Composable
 internal fun riskChipColors(riskLevel: String?): Pair<Color, Color> {
+    val semantic = CyberShieldTheme.colors
     return when (riskLevel?.lowercase()) {
-        "critical", "high" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        "medium" -> Color(0xFFFFE0B2) to Color(0xFF7A3300)
-        "low" -> Color(0xFFDCEFD8) to Color(0xFF1B5E20)
+        "critical", "high" -> semantic.dangerContainer to semantic.danger
+        "medium" -> semantic.warningContainer to semantic.warning
+        "low" -> semantic.safeContainer to semantic.safe
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
@@ -81,6 +88,7 @@ fun ReportsScreen(
     onCancelDelete: () -> Unit,
     onConfirmDelete: () -> Unit,
     onDismissStatus: () -> Unit,
+    showBackButton: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (state.selectedReportId != null) {
@@ -96,6 +104,8 @@ fun ReportsScreen(
         return
     }
 
+    val semantic = CyberShieldTheme.colors
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
@@ -103,25 +113,30 @@ fun ReportsScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
+                tonalElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = if (showBackButton) 4.dp else 16.dp, vertical = 10.dp),
                 ) {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.cd_back),
-                        )
+                    if (showBackButton) {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = stringResource(R.string.cd_back),
+                            )
+                        }
+                    } else {
+                        CyberShieldLogoMark(height = 28.dp, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
                     }
                     Text(
                         text = stringResource(R.string.reports_title),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(
@@ -143,16 +158,12 @@ fun ReportsScreen(
                         .height(3.dp),
                 )
             } else {
-                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(thickness = 0.6.dp, color = semantic.subtleBorder)
             }
 
             state.statusMessage?.let { msg ->
                 Surface(
-                    color = if (state.isStatusError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
+                    color = if (state.isStatusError) semantic.dangerContainer else MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -164,11 +175,7 @@ fun ReportsScreen(
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (state.isStatusError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
+                            color = if (state.isStatusError) semantic.danger else MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f),
                         )
                         IconButton(onClick = onDismissStatus) {
@@ -205,19 +212,11 @@ fun ReportsScreen(
                 when {
                     state.isLoading -> {
                         item(key = "loading") {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                            ) {
-                                CircularProgressIndicator()
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = stringResource(R.string.reports_loading),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            BrandedLoadingIndicator(
+                                message = stringResource(R.string.reports_loading),
+                                logoHeight = 46.dp,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
                         }
                     }
 
@@ -260,9 +259,7 @@ fun ReportsScreen(
                         if (state.errorMessage != null) {
                             item(key = "inline_error") {
                                 Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    ),
+                                    colors = CardDefaults.cardColors(containerColor = semantic.dangerContainer),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -272,7 +269,7 @@ fun ReportsScreen(
                                         Text(
                                             text = state.errorMessage,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            color = semantic.danger,
                                             modifier = Modifier.weight(1f),
                                         )
                                         OutlinedButton(onClick = onRefresh) {
@@ -285,7 +282,7 @@ fun ReportsScreen(
 
                         item(key = "results_count") {
                             Text(
-                                text = "Showing ${state.items.size} of ${state.totalCount} saved reports",
+                                text = "Showing ${state.items.size} of ${state.totalCount} saved records",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -329,14 +326,15 @@ fun ReportsScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReportsSummaryCard(summary: ReportSummary) {
+    val semantic = CyberShieldTheme.colors
     val urlCount = summary.byType["url"] ?: 0
     val msgCount = summary.byType["message"] ?: 0
     val shotCount = summary.byType["screenshot"] ?: 0
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        ),
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = semantic.cardElevated,
+        border = BorderStroke(0.8.dp, semantic.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -367,7 +365,6 @@ private fun ReportsSummaryCard(summary: ReportSummary) {
                                     text = "${level.uppercase()}: $count",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.second,
-                                    fontWeight = FontWeight.Medium,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
@@ -385,7 +382,7 @@ private fun SummaryStat(label: String, value: Int) {
         Text(
             text = value.toString(),
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
         )
         Text(
             text = label,
@@ -456,97 +453,121 @@ private fun ReportRowCard(
     item: ReportSummaryItem,
     onClick: () -> Unit,
 ) {
+    val semantic = CyberShieldTheme.colors
     val riskColors = riskChipColors(item.riskLevel)
     val riskLabel = (item.riskLevel ?: "unknown").uppercase()
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+    val actionStatusLabel = when (item.urlAction) {
+        ScanAction.ALLOW -> "Allowed"
+        ScanAction.WARN -> "Warning"
+        ScanAction.BLOCK -> "Blocked — not visited"
+        null -> item.analysisType.label
+    }
+    val actionIcon = when (item.urlAction) {
+        ScanAction.ALLOW -> R.drawable.ic_check_circle
+        ScanAction.WARN -> R.drawable.ic_warning
+        ScanAction.BLOCK -> R.drawable.ic_block
+        null -> R.drawable.ic_shield
+    }
+    val actionTint = when (item.urlAction) {
+        ScanAction.ALLOW -> semantic.safe
+        ScanAction.WARN -> semantic.warning
+        ScanAction.BLOCK -> semantic.danger
+        null -> MaterialTheme.colorScheme.primary
+    }
+    val actionContainer = when (item.urlAction) {
+        ScanAction.ALLOW -> semantic.safeContainer
+        ScanAction.WARN -> semantic.warningContainer
+        ScanAction.BLOCK -> semantic.dangerContainer
+        null -> MaterialTheme.colorScheme.primaryContainer
+    }
+
+    InteractiveGlowCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(actionContainer, CircleShape),
             ) {
-                Surface(
-                    color = riskColors.first,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = if (item.riskScore != null) "$riskLabel ${item.riskScore}/100" else riskLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = riskColors.second,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = item.analysisType.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                item.urlAction?.let { action ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = action.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-                item.detectedLanguage?.let { lang ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = lang.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = item.targetSummary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = formatReportTimestamp(item.createdAt),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Icon(
+                    painter = painterResource(actionIcon),
+                    contentDescription = actionStatusLabel,
+                    tint = actionTint,
+                    modifier = Modifier.size(20.dp),
                 )
-                item.analysisProvider?.let { provider ->
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Surface(color = riskColors.first, shape = RoundedCornerShape(10.dp)) {
+                        Text(
+                            text = if (item.riskScore != null) "$riskLabel ${item.riskScore}/100" else riskLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = riskColors.second,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Surface(color = actionContainer, shape = RoundedCornerShape(10.dp)) {
+                        Text(
+                            text = actionStatusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = actionTint,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    item.detectedLanguage?.let { lang ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = lang.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = item.targetSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        text = if (item.isFallback) "$provider (fallback)" else provider,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = formatReportTimestamp(item.createdAt),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    item.analysisProvider?.let { provider ->
+                        Text(
+                            text = if (item.isFallback) "$provider (fallback)" else provider,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -560,13 +581,13 @@ private fun ReportsStateCard(
     actionLabel: String,
     onAction: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        ),
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CyberShieldTheme.colors.cardElevated,
+        border = BorderStroke(0.8.dp, CyberShieldTheme.colors.subtleBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

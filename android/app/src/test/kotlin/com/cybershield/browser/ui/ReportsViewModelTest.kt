@@ -230,7 +230,7 @@ class ReportsViewModelTest {
             assertNull(vm.uiState.value.selectedReportId)
             assertNull(vm.uiState.value.selectedDetail)
             assertEquals(0, vm.uiState.value.summary?.totalReports)
-            assertEquals("Report deleted.", vm.uiState.value.statusMessage)
+            assertEquals("Record deleted.", vm.uiState.value.statusMessage)
         }
 
     @Test
@@ -244,6 +244,95 @@ class ReportsViewModelTest {
         assertNull(vm.uiState.value.selectedDetail)
         assertNotNull(vm.uiState.value.detailError)
     }
+
+    @Test
+    fun loadDashboard_computesExactCountsAcrossPagesAndHandlesIncompletePaginationHonesty() =
+        runTest(testDispatcher) {
+            val api = FakeReportsApi().apply {
+                val p1 = listOf(
+                    sampleItemWithAction("u1", ScanAction.ALLOW, "low", 0),
+                    sampleItemWithAction("u2", ScanAction.WARN, "medium", 35),
+                )
+                val p2 = listOf(
+                    sampleItemWithAction("u3", ScanAction.BLOCK, "critical", 98),
+                )
+                summaryHandler = {
+                    ReportsOutcome.Success(ReportSummary(3, mapOf("url" to 3), mapOf("low" to 1, "medium" to 1, "critical" to 1)))
+                }
+                listHandler = { _, _, page, _ ->
+                    when (page) {
+                        1 -> ReportsOutcome.Success(ReportListPage(p1, 3, 1, 100, 2))
+                        else -> ReportsOutcome.Success(ReportListPage(p2, 3, 2, 100, 2))
+                    }
+                }
+            }
+            val vm = ReportsViewModel(ReportsRepository(api))
+            vm.loadDashboard()
+            advanceUntilIdle()
+
+            val stats = vm.uiState.value.dashboardStats
+            assertNotNull(stats)
+            assertTrue(stats!!.actionBreakdownComplete)
+            assertEquals(3, stats.websitesScanned)
+            assertEquals(1, stats.safeWebsites)
+            assertEquals(1, stats.suspiciousWebsites)
+            assertEquals(1, stats.blockedThreats)
+            assertEquals(3, vm.uiState.value.recentActivity.size)
+
+            // If page 2 fails, dashboard MUST NOT present partial page-1 counts as complete.
+            api.listHandler = { _, _, page, _ ->
+                if (page == 1) {
+                    ReportsOutcome.Success(
+                        ReportListPage(listOf(sampleItemWithAction("u1", ScanAction.ALLOW, "low", 0)), 3, 1, 100, 2),
+                    )
+                } else {
+                    ReportsOutcome.Offline("Connection dropped.")
+                }
+            }
+            vm.loadDashboard(forceRefresh = true)
+            advanceUntilIdle()
+
+            val partial = vm.uiState.value.dashboardStats
+            assertNotNull(partial)
+            assertFalse(partial!!.actionBreakdownComplete)
+            assertEquals(3, partial.websitesScanned)
+            assertNull(partial.safeWebsites)
+            assertNull(partial.suspiciousWebsites)
+            assertNull(partial.blockedThreats)
+        }
+
+    @Test
+    fun loadDashboard_offlineNeverLooksLikeZeroReports() = runTest(testDispatcher) {
+        val api = FakeReportsApi().apply {
+            summaryHandler = { ReportsOutcome.Offline("Offline") }
+            listHandler = { _, _, _, _ -> ReportsOutcome.Offline("Offline") }
+        }
+        val vm = ReportsViewModel(ReportsRepository(api))
+        vm.loadDashboard()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.dashboardOffline)
+        assertNotNull(vm.uiState.value.dashboardError)
+        assertNull(vm.uiState.value.dashboardStats)
+    }
+
+    private fun sampleItemWithAction(
+        id: String,
+        action: ScanAction,
+        riskLevel: String,
+        score: Int,
+    ) = ReportSummaryItem(
+        id = id,
+        analysisType = AnalysisType.URL,
+        createdAt = "2026-12-29T16:40:00Z",
+        riskLevel = riskLevel,
+        riskScore = score,
+        urlAction = action,
+        targetSummary = "https://example.com/$id",
+        detectedLanguage = null,
+        analysisProvider = "rule_based",
+        isFallback = false,
+    )
 
     private fun sampleItem(
         id: String,

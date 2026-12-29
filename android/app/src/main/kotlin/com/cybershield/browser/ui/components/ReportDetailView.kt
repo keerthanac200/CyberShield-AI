@@ -1,5 +1,6 @@
 package com.cybershield.browser.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +38,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.cybershield.browser.R
 import com.cybershield.browser.data.ReportDetail
+import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.ui.ReportsUiState
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -72,6 +74,8 @@ fun ReportDetailView(
     onConfirmDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val semantic = CyberShieldTheme.colors
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
@@ -79,7 +83,7 @@ fun ReportDetailView(
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
+                tonalElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -97,27 +101,23 @@ fun ReportDetailView(
                     Text(
                         text = stringResource(R.string.report_detail_title),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 0.6.dp, color = semantic.subtleBorder)
 
             when {
                 state.isLoadingDetail -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
+                        modifier = Modifier.fillMaxSize(),
                     ) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Loading report details…",
-                            style = MaterialTheme.typography.bodyMedium,
+                        BrandedLoadingIndicator(
+                            message = stringResource(R.string.report_detail_loading),
+                            logoHeight = 46.dp,
                         )
                     }
                 }
@@ -173,17 +173,16 @@ fun ReportDetailView(
                     ) {
                         ReportDetailHeaderCard(detail = detail)
 
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            ),
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = semantic.cardElevated,
+                            border = BorderStroke(0.8.dp, semantic.subtleBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
                                     text = stringResource(R.string.label_report_summary),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
@@ -210,28 +209,32 @@ fun ReportDetailView(
                                 EvidenceListCard(
                                     title = stringResource(R.string.label_confirmed_threats),
                                     items = detail.confirmedThreats,
-                                    isErrorTone = true,
+                                    containerColor = semantic.dangerContainer,
+                                    contentColor = semantic.danger,
                                 )
                             }
                             if (detail.suspiciousCharacteristics.isNotEmpty()) {
                                 EvidenceListCard(
                                     title = stringResource(R.string.label_suspicious_characteristics),
                                     items = detail.suspiciousCharacteristics,
-                                    isErrorTone = false,
+                                    containerColor = semantic.warningContainer,
+                                    contentColor = semantic.warning,
                                 )
                             }
                             if (detail.informationalObservations.isNotEmpty()) {
                                 EvidenceListCard(
                                     title = stringResource(R.string.label_informational_observations),
                                     items = detail.informationalObservations,
-                                    isNeutralTone = true,
+                                    containerColor = semantic.cardElevated,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         } else if (detail.suspiciousIndicators.isNotEmpty()) {
                             EvidenceListCard(
                                 title = stringResource(R.string.label_indicators),
                                 items = detail.suspiciousIndicators,
-                                isErrorTone = false,
+                                containerColor = semantic.warningContainer,
+                                contentColor = semantic.warning,
                             )
                         }
 
@@ -239,7 +242,8 @@ fun ReportDetailView(
                             EvidenceListCard(
                                 title = stringResource(R.string.label_recommended_actions),
                                 items = detail.recommendedActions,
-                                isNeutralTone = true,
+                                containerColor = semantic.cardElevated,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         }
 
@@ -249,7 +253,7 @@ fun ReportDetailView(
                             onClick = { onRequestDelete(detail.id) },
                             enabled = !state.isDeleting,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
+                                containerColor = semantic.danger,
                                 contentColor = MaterialTheme.colorScheme.onError,
                             ),
                             modifier = Modifier.fillMaxWidth(),
@@ -290,7 +294,7 @@ fun ReportDetailView(
                 ) {
                     Text(
                         text = if (state.isDeleting) "Deleting…" else stringResource(R.string.action_delete),
-                        color = MaterialTheme.colorScheme.error,
+                        color = semantic.danger,
                     )
                 }
             },
@@ -309,11 +313,14 @@ fun ReportDetailView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReportDetailHeaderCard(detail: ReportDetail) {
+    val semantic = CyberShieldTheme.colors
     val riskLabel = (detail.riskLevel ?: "unknown").uppercase()
     val riskColors = riskChipColors(detail.riskLevel)
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = semantic.cardElevated,
+        border = BorderStroke(0.8.dp, semantic.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -321,16 +328,9 @@ private fun ReportDetailHeaderCard(detail: ReportDetail) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Surface(
-                    color = riskColors.first,
-                    shape = RoundedCornerShape(14.dp),
-                ) {
+                Surface(color = riskColors.first, shape = RoundedCornerShape(12.dp)) {
                     Text(
-                        text = if (detail.riskScore != null) {
-                            "$riskLabel • ${detail.riskScore}/100"
-                        } else {
-                            riskLabel
-                        },
+                        text = if (detail.riskScore != null) "$riskLabel • ${detail.riskScore}/100" else riskLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = riskColors.second,
                         fontWeight = FontWeight.SemiBold,
@@ -339,7 +339,7 @@ private fun ReportDetailHeaderCard(detail: ReportDetail) {
                 }
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
                         text = detail.analysisType.label,
@@ -349,13 +349,27 @@ private fun ReportDetailHeaderCard(detail: ReportDetail) {
                     )
                 }
                 detail.urlAction?.let { action ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
+                    val label = when (action) {
+                        ScanAction.ALLOW -> "Allowed"
+                        ScanAction.WARN -> "Warning"
+                        ScanAction.BLOCK -> "Blocked — not visited"
+                    }
+                    val container = when (action) {
+                        ScanAction.ALLOW -> semantic.safeContainer
+                        ScanAction.WARN -> semantic.warningContainer
+                        ScanAction.BLOCK -> semantic.dangerContainer
+                    }
+                    val tint = when (action) {
+                        ScanAction.ALLOW -> semantic.safe
+                        ScanAction.WARN -> semantic.warning
+                        ScanAction.BLOCK -> semantic.danger
+                    }
+                    Surface(color = container, shape = RoundedCornerShape(12.dp)) {
                         Text(
-                            text = action.name,
+                            text = label,
                             style = MaterialTheme.typography.labelMedium,
+                            color = tint,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -394,17 +408,17 @@ private fun ReportMetadataCard(detail: ReportDetail) {
     }
     if (lines.isEmpty()) return
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        ),
+    val semantic = CyberShieldTheme.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = semantic.cardElevated,
+        border = BorderStroke(0.8.dp, semantic.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = stringResource(R.string.label_report_metadata),
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(6.dp))
             lines.forEach { line ->
@@ -423,36 +437,27 @@ private fun ReportMetadataCard(detail: ReportDetail) {
 private fun EvidenceListCard(
     title: String,
     items: List<String>,
-    isErrorTone: Boolean = false,
-    isNeutralTone: Boolean = false,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
 ) {
-    val container = when {
-        isErrorTone -> MaterialTheme.colorScheme.errorContainer
-        isNeutralTone -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-    }
-    val content = when {
-        isErrorTone -> MaterialTheme.colorScheme.onErrorContainer
-        isNeutralTone -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onSecondaryContainer
-    }
     Card(
-        colors = CardDefaults.cardColors(containerColor = container),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(0.6.dp, CyberShieldTheme.colors.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = content,
-                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
             )
             Spacer(modifier = Modifier.height(6.dp))
             items.forEach { item ->
                 Text(
                     text = "• $item",
                     style = MaterialTheme.typography.bodySmall,
-                    color = content,
+                    color = contentColor,
                     modifier = Modifier.padding(vertical = 2.dp),
                 )
             }

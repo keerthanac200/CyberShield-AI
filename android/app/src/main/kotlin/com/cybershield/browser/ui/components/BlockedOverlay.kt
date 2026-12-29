@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.cybershield.browser.R
 import com.cybershield.browser.data.UrlScanResult
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 /**
  * Hard blocking screen for BLOCK verdicts.
@@ -50,6 +51,8 @@ fun BlockedOverlay(
     val hasStructuredEvidence = result.confirmedThreats.isNotEmpty() ||
         result.suspiciousCharacteristics.isNotEmpty() ||
         result.informationalObservations.isNotEmpty()
+    val dangerContainer = CyberShieldTheme.colors.dangerContainer
+    val dangerAccent = CyberShieldTheme.colors.danger
     val scrollState = rememberScrollState()
     LaunchedEffect(result) {
         scrollState.scrollTo(0)
@@ -67,14 +70,14 @@ fun BlockedOverlay(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
+                color = dangerContainer,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.size(68.dp),
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_shield),
+                    painter = painterResource(R.drawable.ic_block),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = dangerAccent,
                     modifier = Modifier
                         .padding(16.dp)
                         .fillMaxSize(),
@@ -90,7 +93,7 @@ fun BlockedOverlay(
                     stringResource(R.string.blocked_title)
                 },
                 style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.error,
+                color = dangerAccent,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )

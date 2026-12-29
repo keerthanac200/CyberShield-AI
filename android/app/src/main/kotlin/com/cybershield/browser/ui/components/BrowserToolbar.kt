@@ -22,7 +22,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -30,14 +29,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybershield.browser.R
 import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.security.UrlPolicy
 import com.cybershield.browser.ui.state.BrowserUiState
-
-private val SafeGreen = Color(0xFF2E7D32)
-private val WarningAmber = Color(0xFFE65100)
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 @Composable
 fun BrowserToolbar(
@@ -53,6 +51,8 @@ fun BrowserToolbar(
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val semantic = CyberShieldTheme.colors
+
     val showLock = !state.isHome &&
         state.blockedResult == null &&
         state.pendingWarning == null &&
@@ -60,11 +60,17 @@ fun BrowserToolbar(
 
     val shieldTint = when {
         state.isScanning -> MaterialTheme.colorScheme.primary
-        state.blockedResult != null || state.lastScanAction == ScanAction.BLOCK -> MaterialTheme.colorScheme.error
-        state.pendingWarning != null || state.lastScanAction == ScanAction.WARN -> WarningAmber
-        showLock && state.lastScanAction == ScanAction.ALLOW -> SafeGreen
+        state.blockedResult != null || state.lastScanAction == ScanAction.BLOCK -> semantic.danger
+        state.pendingWarning != null || state.lastScanAction == ScanAction.WARN -> semantic.warning
+        showLock && state.lastScanAction == ScanAction.ALLOW -> semantic.safe
         showLock -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val submitAndHide: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        onSubmitAddress()
     }
 
     Surface(
@@ -73,68 +79,84 @@ fun BrowserToolbar(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
-                value = state.addressInput,
-                onValueChange = onAddressChanged,
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.address_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(
-                            if (showLock && state.lastScanAction != ScanAction.WARN) {
-                                R.drawable.ic_lock
-                            } else {
-                                R.drawable.ic_shield
-                            },
-                        ),
-                        contentDescription = stringResource(
-                            if (showLock) R.string.cd_secure_connection else R.string.cd_shield_status,
-                        ),
-                        tint = shieldTint,
-                        modifier = Modifier.size(20.dp),
-                    )
-                },
-                trailingIcon = {
-                    if (state.addressInput.isNotEmpty()) {
-                        IconButton(onClick = { onAddressChanged("") }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.cd_clear_address),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Go,
-                ),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        onSubmitAddress()
-                    },
-                ),
-                shape = RoundedCornerShape(28.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                OutlinedTextField(
+                    value = state.addressInput,
+                    onValueChange = onAddressChanged,
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.address_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(
+                                if (showLock && state.lastScanAction != ScanAction.WARN) {
+                                    R.drawable.ic_lock
+                                } else {
+                                    R.drawable.ic_shield
+                                },
+                            ),
+                            contentDescription = stringResource(
+                                if (showLock) R.string.cd_secure_connection else R.string.cd_shield_status,
+                            ),
+                            tint = shieldTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (state.addressInput.isNotEmpty()) {
+                            IconButton(onClick = { onAddressChanged("") }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.cd_clear_address),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { submitAndHide() }),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = semantic.subtleBorder,
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+
+                IconButton(
+                    onClick = submitAndHide,
+                    enabled = state.addressInput.isNotBlank(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = if (state.addressInput.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                    )
+                }
+            }
 
             Row(
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -208,7 +230,7 @@ fun BrowserToolbar(
                     },
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_reports),
+                        painter = painterResource(R.drawable.ic_history),
                         contentDescription = stringResource(R.string.cd_reports),
                     )
                 }
@@ -217,6 +239,7 @@ fun BrowserToolbar(
             when {
                 state.isScanning -> {
                     LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp),
@@ -225,13 +248,14 @@ fun BrowserToolbar(
                 state.isLoading && state.progress in 1..99 -> {
                     LinearProgressIndicator(
                         progress = { state.progress / 100f },
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp),
                     )
                 }
                 else -> {
-                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = 0.6.dp, color = semantic.subtleBorder)
                 }
             }
         }

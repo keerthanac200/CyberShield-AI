@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,58 +44,89 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cybershield.browser.R
+import com.cybershield.browser.data.AppThemeMode
+import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.security.SafeDownloader
 import com.cybershield.browser.security.SafeWebChromeClient
 import com.cybershield.browser.security.SafeWebViewClient
 import com.cybershield.browser.security.configureSecureWebView
 import com.cybershield.browser.ui.components.ApkDownloadDialog
+import com.cybershield.browser.ui.components.AppTab
+import com.cybershield.browser.ui.components.AssistantScreen
 import com.cybershield.browser.ui.components.BlockedOverlay
+import com.cybershield.browser.ui.components.BrandedLoadingIndicator
 import com.cybershield.browser.ui.components.BrowserToolbar
+import com.cybershield.browser.ui.components.CyberShieldBottomNav
+import com.cybershield.browser.ui.components.CyberShieldLogoMark
 import com.cybershield.browser.ui.components.HomeScreen
 import com.cybershield.browser.ui.components.ReportsScreen
+import com.cybershield.browser.ui.components.SettingsScreen
 import com.cybershield.browser.ui.components.WarningOverlay
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 @Composable
 fun BrowserScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowserViewModel = viewModel(),
     reportsViewModel: ReportsViewModel? = null,
+    chatViewModel: ChatViewModel? = null,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onSelectTheme: (AppThemeMode) -> Unit = {},
     onRequestDefaultBrowser: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val reportsState = reportsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val reportsState = reportsViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: ReportsUiState()
+    val chatState = chatViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: ChatUiState()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var showReports by remember { mutableStateOf(false) }
+    var currentTab by remember { mutableStateOf(AppTab.HOME) }
 
-    val openReports: () -> Unit = {
-        if (reportsViewModel != null) {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-            showReports = true
-            reportsViewModel.loadInitialOrRefresh(forceRefresh = true)
-        }
+    // Initial live dashboard fetch on startup.
+    LaunchedEffect(reportsViewModel) {
+        reportsViewModel?.loadDashboard()
     }
 
-    // If an external link starts scanning or blocks while Reports is open, surface the verdict.
+    // Refresh dashboard stats whenever a URL scan transitions back to a verdict or completes.
+    var prevScanning by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isScanning) {
+        if (prevScanning && !state.isScanning) {
+            reportsViewModel?.loadDashboard(forceRefresh = true)
+        }
+        prevScanning = state.isScanning
+    }
+
+    // Automatically surface Browser tab when a scan, load, or external link starts.
     LaunchedEffect(state.isScanning, state.pendingLoad) {
-        if (showReports && (state.isScanning || state.pendingLoad != null)) {
-            showReports = false
+        if (currentTab != AppTab.BROWSER && (state.isScanning || state.pendingLoad != null)) {
+            currentTab = AppTab.BROWSER
         }
     }
-    var initialBlockedInReports by remember(showReports) { mutableStateOf(state.blockedResult) }
-    LaunchedEffect(state.blockedResult, showReports) {
-        if (showReports && state.blockedResult != null && state.blockedResult !== initialBlockedInReports) {
-            showReports = false
-        } else if (!showReports) {
-            initialBlockedInReports = state.blockedResult
+    var initialBlockedOnTab by remember(currentTab) { mutableStateOf(state.blockedResult) }
+    LaunchedEffect(state.blockedResult, currentTab) {
+        if (currentTab != AppTab.BROWSER &&
+            state.blockedResult != null &&
+            state.blockedResult !== initialBlockedOnTab
+        ) {
+            currentTab = AppTab.BROWSER
+        } else if (currentTab == AppTab.BROWSER) {
+            initialBlockedOnTab = state.blockedResult
         }
     }
 
-    // Ensure address-bar focus is cleared and the soft keyboard is dismissed whenever
-    // a BLOCK or WARN overlay is displayed so the verdict screen is fully visible.
+    val openTab: (AppTab) -> Unit = { tab ->
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        currentTab = tab
+        when (tab) {
+            AppTab.HOME -> reportsViewModel?.loadDashboard(forceRefresh = true)
+            AppTab.HISTORY -> reportsViewModel?.loadInitialOrRefresh(forceRefresh = true)
+            else -> Unit
+        }
+    }
+
+    // Clear address-bar focus & hide soft keyboard whenever a BLOCK/WARN overlay appears.
     LaunchedEffect(state.blockedResult, state.pendingWarning) {
         if (state.blockedResult != null || state.pendingWarning != null) {
             focusManager.clearFocus(force = true)
@@ -100,8 +134,7 @@ fun BrowserScreen(
         }
     }
 
-    // Deliver any approved URL only after WebView is attached so cold-start
-    // external links are never dropped and never loaded twice.
+    // Deliver approved URLs only once WebView is attached so cold-start external links never drop.
     LaunchedEffect(webViewRef, state.pendingLoad) {
         val webView = webViewRef ?: return@LaunchedEffect
         val request = state.pendingLoad ?: return@LaunchedEffect
@@ -149,34 +182,38 @@ fun BrowserScreen(
         }
     }
 
-    val handleBack = showReports ||
-        !state.isHome ||
-        state.isScanning ||
-        state.pendingWarning != null ||
+    val handleBack = currentTab != AppTab.HOME ||
         state.pendingDownload != null ||
-        state.blockedResult != null
+        reportsState.selectedReportId != null
     BackHandler(enabled = handleBack) {
         when {
-            showReports && reportsViewModel != null && reportsState?.selectedReportId != null -> {
-                reportsViewModel.closeReportDetail()
+            state.pendingDownload != null -> viewModel.cancelPendingDownload()
+            currentTab == AppTab.HISTORY && reportsState.selectedReportId != null -> {
+                reportsViewModel?.closeReportDetail()
             }
-            showReports -> showReports = false
-            else -> viewModel.goBack()
+            currentTab == AppTab.BROWSER && (
+                state.pendingWarning != null ||
+                    state.blockedResult != null ||
+                    state.isScanning ||
+                    (!state.isHome && state.canGoBack)
+                ) -> viewModel.goBack()
+            currentTab != AppTab.HOME -> openTab(AppTab.HOME)
         }
     }
 
-    val hideWebView = showReports ||
-        state.isHome ||
-        state.isScanning ||
-        state.pendingWarning != null ||
-        state.blockedResult != null
+    val showWebView = currentTab == AppTab.BROWSER &&
+        !state.isHome &&
+        !state.isScanning &&
+        state.pendingWarning == null &&
+        state.blockedResult == null
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
-        if (!showReports) {
+        // Browser toolbar only on the Browser tab.
+        if (currentTab == AppTab.BROWSER) {
             BrowserToolbar(
                 state = state,
                 onAddressChanged = viewModel::onAddressInputChanged,
@@ -184,14 +221,18 @@ fun BrowserScreen(
                 onBack = viewModel::goBack,
                 onForward = viewModel::goForward,
                 onRefreshOrStop = viewModel::refreshOrStop,
-                onHome = viewModel::goHome,
-                onOpenReports = openReports,
+                onHome = {
+                    viewModel.goHome()
+                    openTab(AppTab.HOME)
+                },
+                onOpenReports = { openTab(AppTab.HISTORY) },
             )
 
             state.securityNotice?.let { notice ->
+                val semantic = CyberShieldTheme.colors
                 Surface(
                     color = if (state.isNoticeError) {
-                        MaterialTheme.colorScheme.errorContainer
+                        semantic.dangerContainer
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer
                     },
@@ -207,7 +248,7 @@ fun BrowserScreen(
                             text = notice,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (state.isNoticeError) {
-                                MaterialTheme.colorScheme.onErrorContainer
+                                semantic.danger
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
                             },
@@ -224,11 +265,15 @@ fun BrowserScreen(
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // Keep WebView mounted so history/scroll state survives Home toggles and overlays.
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            // Keep WebView mounted so tabs, history, and scroll position are never lost.
             AndroidView(
-                factory = { context ->
-                    WebView(context).apply {
+                factory = { ctx ->
+                    WebView(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -247,98 +292,138 @@ fun BrowserScreen(
                     }
                 },
                 update = { webView ->
-                    webView.visibility = if (hideWebView) View.GONE else View.VISIBLE
+                    webView.visibility = if (showWebView) View.VISIBLE else View.GONE
                 },
                 modifier = Modifier.fillMaxSize(),
             )
 
-            when {
-                showReports && reportsViewModel != null && reportsState != null -> {
-                    ReportsScreen(
-                        state = reportsState,
-                        onClose = {
-                            reportsViewModel.closeReportDetail()
-                            showReports = false
+            when (currentTab) {
+                AppTab.HOME -> {
+                    HomeScreen(
+                        reportsState = reportsState,
+                        isDefaultBrowser = state.isDefaultBrowser,
+                        onRequestDefaultBrowser = onRequestDefaultBrowser,
+                        onRefreshDashboard = { reportsViewModel?.loadDashboard(forceRefresh = true) },
+                        onOpenBrowser = { openTab(AppTab.BROWSER) },
+                        onOpenHistory = { openTab(AppTab.HISTORY) },
+                        onOpenAssistant = { openTab(AppTab.ASSISTANT) },
+                        onOpenSettings = { openTab(AppTab.SETTINGS) },
+                        onOpenActivityDetail = { reportId ->
+                            reportsViewModel?.openReportDetail(reportId)
+                            currentTab = AppTab.HISTORY
                         },
-                        onRefresh = { reportsViewModel.loadInitialOrRefresh(forceRefresh = true) },
-                        onSelectTypeFilter = reportsViewModel::selectTypeFilter,
-                        onSelectRiskFilter = reportsViewModel::selectRiskFilter,
-                        onClearFilters = reportsViewModel::clearFilters,
-                        onLoadMore = reportsViewModel::loadNextPage,
-                        onOpenReport = reportsViewModel::openReportDetail,
-                        onCloseDetail = reportsViewModel::closeReportDetail,
-                        onRetryDetail = reportsViewModel::retrySelectedDetail,
-                        onRequestDelete = reportsViewModel::requestDelete,
-                        onCancelDelete = reportsViewModel::cancelDelete,
-                        onConfirmDelete = reportsViewModel::confirmDelete,
-                        onDismissStatus = reportsViewModel::dismissStatusMessage,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                state.blockedResult != null -> {
-                    val blocked = state.blockedResult!!
-                    key(blocked.sanitizedUrl, blocked.explanation, blocked.riskScore) {
-                        BlockedOverlay(
-                            result = blocked,
-                            onGoBack = viewModel::goBack,
-                            onGoHome = viewModel::goHome,
-                            onTryAlternateUrl = viewModel::tryAlternateUrl,
-                        )
-                    }
-                }
-                state.pendingWarning != null -> {
-                    val warning = state.pendingWarning!!
-                    key(warning.sanitizedUrl, warning.explanation, warning.riskScore) {
-                        WarningOverlay(
-                            result = warning,
-                            onGoBack = viewModel::goBack,
-                            onProceedAnyway = viewModel::proceedPastWarning,
-                            onRetryScan = viewModel::retryPendingScan,
-                        )
-                    }
-                }
-                state.isScanning -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.background,
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                        ) {
-                            CircularProgressIndicator()
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = stringResource(R.string.scanning_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (state.scanningUrl.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = state.scanningUrl,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
+
+                AppTab.BROWSER -> {
+                    when {
+                        state.blockedResult != null -> {
+                            val blocked = state.blockedResult!!
+                            key(blocked.sanitizedUrl, blocked.explanation, blocked.riskScore) {
+                                BlockedOverlay(
+                                    result = blocked,
+                                    onGoBack = viewModel::goBack,
+                                    onGoHome = {
+                                        viewModel.goHome()
+                                        openTab(AppTab.HOME)
+                                    },
+                                    onTryAlternateUrl = viewModel::tryAlternateUrl,
                                 )
                             }
                         }
+
+                        state.pendingWarning != null -> {
+                            val warning = state.pendingWarning!!
+                            key(warning.sanitizedUrl, warning.explanation, warning.riskScore) {
+                                WarningOverlay(
+                                    result = warning,
+                                    onGoBack = viewModel::goBack,
+                                    onProceedAnyway = viewModel::proceedPastWarning,
+                                    onRetryScan = viewModel::retryPendingScan,
+                                )
+                            }
+                        }
+
+                        state.isScanning -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    BrandedLoadingIndicator(
+                                        message = stringResource(R.string.scanning_title),
+                                        subtitle = state.scanningUrl.ifBlank {
+                                            stringResource(R.string.scanning_subtitle)
+                                        },
+                                        logoHeight = 56.dp,
+                                    )
+                                }
+                            }
+                        }
+
+                        state.isHome -> {
+                            BrowserReadyState(
+                                onOpenUrl = { url -> viewModel.submitAddress(url) },
+                            )
+                        }
                     }
                 }
-                state.isHome -> {
-                    HomeScreen(
-                        onOpenUrl = { url -> viewModel.submitAddress(url) },
+
+                AppTab.HISTORY -> {
+                    ReportsScreen(
+                        state = reportsState,
+                        onClose = { openTab(AppTab.HOME) },
+                        onRefresh = { reportsViewModel?.loadInitialOrRefresh(forceRefresh = true) },
+                        onSelectTypeFilter = { type -> reportsViewModel?.selectTypeFilter(type) },
+                        onSelectRiskFilter = { risk -> reportsViewModel?.selectRiskFilter(risk) },
+                        onClearFilters = { reportsViewModel?.clearFilters() },
+                        onLoadMore = { reportsViewModel?.loadNextPage() },
+                        onOpenReport = { id -> reportsViewModel?.openReportDetail(id) },
+                        onCloseDetail = { reportsViewModel?.closeReportDetail() },
+                        onRetryDetail = { reportsViewModel?.retrySelectedDetail() },
+                        onRequestDelete = { id -> reportsViewModel?.requestDelete(id) },
+                        onCancelDelete = { reportsViewModel?.cancelDelete() },
+                        onConfirmDelete = { reportsViewModel?.confirmDelete() },
+                        onDismissStatus = { reportsViewModel?.dismissStatusMessage() },
+                        showBackButton = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                AppTab.ASSISTANT -> {
+                    AssistantScreen(
+                        state = chatState,
+                        onInputChanged = { chatViewModel?.onInputChanged(it) },
+                        onSend = { chatViewModel?.sendCurrentInput() },
+                        onPromptClick = { chatViewModel?.sendPrompt(it) },
+                        onRetry = { chatViewModel?.retryLastFailed() },
+                        onClear = { chatViewModel?.clearConversation() },
+                        onDismissError = { chatViewModel?.dismissError() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                AppTab.SETTINGS -> {
+                    SettingsScreen(
+                        themeMode = themeMode,
                         isDefaultBrowser = state.isDefaultBrowser,
+                        onSelectTheme = onSelectTheme,
                         onRequestDefaultBrowser = onRequestDefaultBrowser,
-                        onOpenReports = openReports,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
         }
+
+        CyberShieldBottomNav(
+            currentTab = currentTab,
+            onSelectTab = openTab,
+        )
     }
 
     state.pendingDownload?.let { pending ->
@@ -347,5 +432,64 @@ fun BrowserScreen(
             onCancel = viewModel::cancelPendingDownload,
             onConfirmDownload = viewModel::confirmPendingDownload,
         )
+    }
+}
+
+@Composable
+private fun BrowserReadyState(
+    onOpenUrl: (String) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+        ) {
+            CyberShieldLogoMark(height = 60.dp)
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Secure Browser Ready",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Enter a website URL or search Google above. Every link and redirect is scanned before loading.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Button(
+                    onClick = { onOpenUrl("https://www.google.com") },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Google")
+                }
+                Button(
+                    onClick = { onOpenUrl("https://www.wikipedia.org") },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Wikipedia")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = { onOpenUrl("https://cybercrime.gov.in") },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("National Cybercrime Portal")
+            }
+        }
     }
 }

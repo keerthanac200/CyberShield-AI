@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -32,9 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.cybershield.browser.R
 import com.cybershield.browser.data.UrlScanResult
-
-private val WarningContainerColor = Color(0xFFFFF3E0)
-private val WarningAccentColor = Color(0xFFE65100)
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 @Composable
 fun WarningOverlay(
@@ -44,6 +41,8 @@ fun WarningOverlay(
     onRetryScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val warningContainerColor = CyberShieldTheme.colors.warningContainer
+    val warningAccentColor = CyberShieldTheme.colors.warning
     val scrollState = rememberScrollState()
     LaunchedEffect(result) {
         scrollState.scrollTo(0)
@@ -61,14 +60,14 @@ fun WarningOverlay(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
             Surface(
-                color = WarningContainerColor,
+                color = warningContainerColor,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.size(68.dp),
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_shield),
+                    painter = painterResource(R.drawable.ic_warning),
                     contentDescription = null,
-                    tint = WarningAccentColor,
+                    tint = warningAccentColor,
                     modifier = Modifier
                         .padding(16.dp)
                         .fillMaxSize(),
@@ -92,7 +91,7 @@ fun WarningOverlay(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    color = WarningContainerColor,
+                    color = warningContainerColor,
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text(
@@ -102,7 +101,7 @@ fun WarningOverlay(
                             "Unverified"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = WarningAccentColor,
+                        color = warningAccentColor,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
@@ -153,14 +152,14 @@ fun WarningOverlay(
                 if (result.confirmedThreats.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = WarningContainerColor),
+                        colors = CardDefaults.cardColors(containerColor = warningContainerColor),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(
                                 text = stringResource(R.string.label_confirmed_threats),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = WarningAccentColor,
+                                color = warningAccentColor,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -168,7 +167,7 @@ fun WarningOverlay(
                                 Text(
                                     text = "• $indicator",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF3E2723),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }
@@ -178,14 +177,14 @@ fun WarningOverlay(
                 if (result.suspiciousCharacteristics.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = WarningContainerColor),
+                        colors = CardDefaults.cardColors(containerColor = warningContainerColor),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(
                                 text = stringResource(R.string.label_suspicious_characteristics),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = WarningAccentColor,
+                                color = warningAccentColor,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -193,7 +192,7 @@ fun WarningOverlay(
                                 Text(
                                     text = "• $indicator",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF3E2723),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }
@@ -228,14 +227,14 @@ fun WarningOverlay(
             } else if (result.suspiciousIndicators.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = WarningContainerColor),
+                    colors = CardDefaults.cardColors(containerColor = warningContainerColor),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
                             text = stringResource(R.string.label_indicators),
                             style = MaterialTheme.typography.titleSmall,
-                            color = WarningAccentColor,
+                            color = warningAccentColor,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -243,7 +242,7 @@ fun WarningOverlay(
                             Text(
                                 text = "• $indicator",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF3E2723),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(vertical = 2.dp),
                             )
                         }

@@ -12,20 +12,28 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.cybershield.browser.data.AppThemeMode
 import com.cybershield.browser.data.ClientIdStore
+import com.cybershield.browser.data.HttpChatClient
 import com.cybershield.browser.data.HttpReportsClient
 import com.cybershield.browser.data.HttpUrlScannerClient
 import com.cybershield.browser.data.ReportsRepository
 import com.cybershield.browser.data.SharedPreferencesClientIdStore
+import com.cybershield.browser.data.SharedPreferencesThemeStore
+import com.cybershield.browser.data.ThemePreferenceStore
 import com.cybershield.browser.data.UrlScanRepository
 import com.cybershield.browser.ui.BrowserScreen
 import com.cybershield.browser.ui.BrowserViewModel
+import com.cybershield.browser.ui.ChatViewModel
 import com.cybershield.browser.ui.ReportsViewModel
 import com.cybershield.browser.ui.theme.CyberShieldBrowserTheme
 
@@ -33,6 +41,10 @@ class MainActivity : ComponentActivity() {
 
     private val clientIdStore: ClientIdStore by lazy {
         SharedPreferencesClientIdStore(applicationContext)
+    }
+
+    private val themeStore: ThemePreferenceStore by lazy {
+        SharedPreferencesThemeStore(applicationContext)
     }
 
     private val browserViewModel: BrowserViewModel by viewModels {
@@ -67,6 +79,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val chatViewModel: ChatViewModel by viewModels {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ChatViewModel(
+                    api = HttpChatClient(
+                        baseUrl = BuildConfig.API_BASE_URL,
+                        clientIdProvider = clientIdStore::getClientId,
+                    ),
+                ) as T
+            }
+        }
+    }
+
     private val defaultBrowserRoleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -82,8 +108,10 @@ class MainActivity : ComponentActivity() {
             handleIncomingIntent(intent)
         }
 
+        var selectedTheme by mutableStateOf(themeStore.getThemeMode())
+
         setContent {
-            CyberShieldBrowserTheme {
+            CyberShieldBrowserTheme(themeMode = selectedTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -91,6 +119,12 @@ class MainActivity : ComponentActivity() {
                     BrowserScreen(
                         viewModel = browserViewModel,
                         reportsViewModel = reportsViewModel,
+                        chatViewModel = chatViewModel,
+                        themeMode = selectedTheme,
+                        onSelectTheme = { mode ->
+                            themeStore.setThemeMode(mode)
+                            selectedTheme = mode
+                        },
                         onRequestDefaultBrowser = ::requestDefaultBrowserRole,
                     )
                 }
