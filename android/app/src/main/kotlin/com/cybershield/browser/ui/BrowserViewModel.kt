@@ -1,0 +1,682 @@
+package com.cybershield.browser.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cybershield.browser.BuildConfig
+import com.cybershield.browser.data.HttpUrlScannerClient
+import com.cybershield.browser.data.ScanAction
+import com.cybershield.browser.data.UrlScanJson
+import com.cybershield.browser.data.UrlScanRepository
+import com.cybershield.browser.data.UrlScanResult
+import com.cybershield.browser.security.DownloadDecision
+import com.cybershield.browser.security.DownloadPolicy
+import com.cybershield.browser.security.PendingDownload
+import com.cybershield.browser.security.SafeWebViewCallbacks
+import com.cybershield.browser.security.UrlPolicy
+import com.cybershield.browser.ui.state.BrowserUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * One-shot commands issued from ViewModel to the hosted Android WebView.
+ */
+sealed interface WebViewCommand {
+    data class LoadUrl(val url: String) : WebViewCommand
+    data class StartDownload(val download: PendingDownload) : WebViewCommand
+    data object GoBack : WebViewCommand
+    data object GoForward : WebViewCommand
+    data object Reload : WebViewCommand
+    data object Stop : WebViewCommand
+}
+
+/**
+ * Manages browser navigation state, pre-load URL scanning, redirect re-checks,
+ * and WARN / BLOCK gating without duplicate scan loops.
+ */
+class BrowserViewModel(
+    private val scanRepository: UrlScanRepository = UrlScanRepository(
+        HttpUrlScannerClient(BuildConfig.URL_SCAN_ENDPOINT),
+    ),
+) : ViewModel(), SafeWebViewCallbacks {
+
+    private val _uiState = MutableStateFlow(BrowserUiState())
+    val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+
+    private val _commands = MutableSharedFlow<WebViewCommand>(extraBufferCapacity = 8)
+    val commands: SharedFlow<WebViewCommand> = _commands.asSharedFlow()
+
+    private var scanJob: Job? = null
+    private var downloadScanJob: Job? = null
+    private var activeApprovedCanonical: String? = null
+    private var oneTimeApprovedCanonical: String? = null
+    private val userConfirmedWarnCanonicals = HashSet<String>()
+    private var activeScanCanonical: String? = null
+
+    fun onAddressInputChanged(value: String) {
+        _uiState.update { it.copy(addressInput = value) }
+    }
+
+    fun submitAddress(overrideInput: String? = null) {
+        val raw = overrideInput ?: _uiState.value.addressInput
+        when (val result = UrlPolicy.resolveInput(raw)) {
+            is UrlPolicy.InputResolution.LoadUrl -> {
+                startScanAndNavigate(result.url, forceRescan = false)
+            }
+
+            is UrlPolicy.InputResolution.Blocked -> {
+                showLocalBlock(
+                    url = raw,
+                    reason = result.reason,
+                    scheme = result.scheme,
+                )
+            }
+        }
+    }
+
+    /**
+     * Grants a strict one-time navigation approval for a WARN verdict ONLY.
+     * BLOCK verdicts can never be bypassed.
+     */
+    fun proceedPastWarning() {
+        val state = _uiState.value
+        val warning = state.pendingWarning ?: return
+        if (warning.action != ScanAction.WARN) return
+
+        val rawUrl = state.pendingWarningRawUrl
+        if (UrlPolicy.checkNavigationScheme(rawUrl) !is UrlPolicy.InputResolution.LoadUrl) {
+            showLocalBlock(
+                url = rawUrl,
+                reason = "Blocked unsafe URI scheme. Warning bypass is only allowed for HTTP/HTTPS pages.",
+                scheme = UrlPolicy.extractScheme(rawUrl),
+            )
+            return
+        }
+
+        val canonical = canonicalForMatch(rawUrl)
+        userConfirmedWarnCanonicals.add(canonical)
+        activeApprovedCanonical = canonical
+        oneTimeApprovedCanonical = canonical
+
+        _uiState.update {
+            it.copy(
+                addressInput = rawUrl,
+                currentUrl = rawUrl,
+                isHome = false,
+                isScanning = false,
+                isLoading = true,
+                progress = 5,
+                pendingWarning = null,
+                pendingWarningRawUrl = "",
+                pendingDownload = null,
+                blockedResult = null,
+                securityNotice = "Proceeding after warning acknowledgement.",
+                isNoticeError = false,
+                lastScanAction = ScanAction.WARN,
+                lastScanScore = warning.riskScore,
+            )
+        }
+        _commands.tryEmit(WebViewCommand.LoadUrl(rawUrl))
+    }
+
+    fun retryPendingScan() {
+        val pendingUrl = _uiState.value.pendingWarningRawUrl
+        if (pendingUrl.isNotBlank()) {
+            startScanAndNavigate(pendingUrl, forceRescan = true)
+        }
+    }
+
+    /**
+     * Intercepts WebView download requests, reuses the URL scanner, blocks unsafe/BLOCK
+     * downloads immediately, and requires explicit confirmation for APK/XAPK/risky/warned files.
+     */
+    fun onDownloadRequested(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        val schemeCheck = UrlPolicy.checkNavigationScheme(url)
+        if (schemeCheck is UrlPolicy.InputResolution.Blocked) {
+            showLocalBlock(
+                url = url,
+                reason = "Download blocked: ${schemeCheck.reason}",
+                scheme = schemeCheck.scheme,
+            )
+            return
+        }
+
+        val cleanMime = mimeType?.trim().orEmpty()
+        val fileName = DownloadPolicy.sanitizeFileName(url, contentDisposition, cleanMime)
+        val sourceHost = DownloadPolicy.extractSourceHost(_uiState.value.currentUrl, url)
+        val isApk = DownloadPolicy.isApkOrXapk(url, fileName, cleanMime)
+        val isRiskyExec = DownloadPolicy.isRiskyExecutable(url, fileName)
+
+        downloadScanJob?.cancel()
+        _uiState.update {
+            it.copy(
+                securityNotice = "Checking download safety for $fileName…",
+                isNoticeError = false,
+            )
+        }
+
+        downloadScanJob = viewModelScope.launch {
+            val scanResult = scanRepository.scanUrl(url, includeAi = false)
+            val pending = PendingDownload(
+                rawUrl = url,
+                sanitizedUrl = scanResult.sanitizedUrl.ifBlank { UrlScanJson.redactForDisplay(url) },
+                fileName = fileName,
+                sourceHost = sourceHost,
+                mimeType = cleanMime,
+                isApkOrXapk = isApk,
+                isRiskyExecutable = isRiskyExec,
+                scanResult = scanResult,
+            )
+
+            when (val decision = DownloadPolicy.decideDownload(url, scanResult, isApk, isRiskyExec)) {
+                is DownloadDecision.Block -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingDownload = null,
+                            blockedResult = scanResult.copy(action = ScanAction.BLOCK),
+                            lastScanAction = ScanAction.BLOCK,
+                            lastScanScore = scanResult.riskScore,
+                            securityNotice = decision.reason,
+                            isNoticeError = true,
+                        )
+                    }
+                }
+
+                DownloadDecision.Confirm -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingDownload = pending,
+                            securityNotice = null,
+                            isNoticeError = false,
+                        )
+                    }
+                }
+
+                DownloadDecision.AllowSafe -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingDownload = null,
+                            securityNotice = "Starting download: $fileName",
+                            isNoticeError = false,
+                        )
+                    }
+                    _commands.tryEmit(WebViewCommand.StartDownload(pending))
+                }
+            }
+        }
+    }
+
+    /**
+     * Enqueues a pending download ONLY after explicit user confirmation and
+     * verifying it is not a BLOCK verdict or unsupported scheme.
+     */
+    fun confirmPendingDownload() {
+        val pending = _uiState.value.pendingDownload ?: return
+        if (pending.scanResult.action == ScanAction.BLOCK ||
+            !DownloadPolicy.isSupportedDownloadScheme(pending.rawUrl)
+        ) {
+            _uiState.update {
+                it.copy(
+                    pendingDownload = null,
+                    securityNotice = "Download blocked: unsafe URL or BLOCK verdict cannot be bypassed.",
+                    isNoticeError = true,
+                )
+            }
+            return
+        }
+
+        val notice = if (pending.isApkOrXapk) {
+            "Downloading ${pending.fileName}. CyberShield will not install it automatically."
+        } else {
+            "Downloading ${pending.fileName} to Downloads."
+        }
+        _uiState.update {
+            it.copy(
+                pendingDownload = null,
+                securityNotice = notice,
+                isNoticeError = false,
+            )
+        }
+        _commands.tryEmit(WebViewCommand.StartDownload(pending))
+    }
+
+    fun cancelPendingDownload() {
+        _uiState.update {
+            it.copy(
+                pendingDownload = null,
+                securityNotice = "Download cancelled.",
+                isNoticeError = false,
+            )
+        }
+    }
+
+    fun onDownloadEnqueueResult(fileName: String, success: Boolean, errorMessage: String? = null) {
+        _uiState.update {
+            if (success) {
+                it.copy(
+                    securityNotice = "Saved to download queue: $fileName (auto-install disabled).",
+                    isNoticeError = false,
+                )
+            } else {
+                it.copy(
+                    securityNotice = "Download failed for $fileName: ${errorMessage ?: "Unable to save file."}",
+                    isNoticeError = true,
+                )
+            }
+        }
+    }
+
+    fun goHome() {
+        cancelActiveScan()
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        userConfirmedWarnCanonicals.clear()
+        _commands.tryEmit(WebViewCommand.Stop)
+        _uiState.update {
+            it.copy(
+                addressInput = "",
+                isHome = true,
+                isLoading = false,
+                isScanning = false,
+                scanningUrl = "",
+                progress = 0,
+                pageTitle = "",
+                pendingWarning = null,
+                pendingWarningRawUrl = "",
+                pendingDownload = null,
+                blockedResult = null,
+                lastScanAction = null,
+                lastScanScore = null,
+                securityNotice = null,
+                isNoticeError = false,
+            )
+        }
+    }
+
+    fun goBack() {
+        val state = _uiState.value
+        if (state.pendingDownload != null) {
+            cancelPendingDownload()
+            return
+        }
+        if (state.pendingWarning != null || state.blockedResult != null) {
+            cancelActiveScan()
+            _uiState.update {
+                it.copy(
+                    pendingWarning = null,
+                    pendingWarningRawUrl = "",
+                    blockedResult = null,
+                    isScanning = false,
+                    scanningUrl = "",
+                    isLoading = false,
+                    isHome = it.currentUrl.isBlank() || it.lastScanAction == ScanAction.BLOCK,
+                )
+            }
+            return
+        }
+        if (state.isScanning) {
+            cancelActiveScan()
+            _uiState.update {
+                it.copy(
+                    isScanning = false,
+                    scanningUrl = "",
+                    isLoading = false,
+                    isHome = it.currentUrl.isBlank(),
+                )
+            }
+            return
+        }
+        if (!state.isHome && state.canGoBack) {
+            _commands.tryEmit(WebViewCommand.GoBack)
+        } else if (!state.isHome) {
+            goHome()
+        }
+    }
+
+    fun goForward() {
+        val state = _uiState.value
+        if (!state.isHome && state.pendingWarning == null && state.blockedResult == null && state.canGoForward) {
+            _commands.tryEmit(WebViewCommand.GoForward)
+        }
+    }
+
+    fun refreshOrStop() {
+        val state = _uiState.value
+        if (state.isHome) return
+        if (state.isScanning) {
+            cancelActiveScan()
+            _uiState.update { it.copy(isScanning = false, scanningUrl = "", isLoading = false, progress = 0) }
+            return
+        }
+        if (state.isLoading) {
+            _commands.tryEmit(WebViewCommand.Stop)
+            _uiState.update { it.copy(isLoading = false, progress = 0) }
+        } else if (state.currentUrl.isNotBlank() && state.blockedResult == null) {
+            startScanAndNavigate(state.currentUrl, forceRescan = true)
+        }
+    }
+
+    fun dismissNotice() {
+        _uiState.update { it.copy(securityNotice = null, isNoticeError = false) }
+    }
+
+    fun updateHistoryState(canGoBack: Boolean, canGoForward: Boolean) {
+        _uiState.update { it.copy(canGoBack = canGoBack, canGoForward = canGoForward) }
+    }
+
+    override fun shouldInterceptNavigation(url: String, isRedirect: Boolean): Boolean {
+        val check = UrlPolicy.checkNavigationScheme(url)
+        if (check is UrlPolicy.InputResolution.Blocked) {
+            showLocalBlock(url, check.reason, check.scheme)
+            return true
+        }
+
+        val canonical = canonicalForMatch(url)
+        if (canonical == oneTimeApprovedCanonical) {
+            oneTimeApprovedCanonical = null
+            return false
+        }
+        if (!isRedirect && (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals)) {
+            return false
+        }
+        if (isRedirect && (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals)) {
+            return false
+        }
+
+        // Prevent duplicate concurrent scan loops for the same pending URL.
+        if (canonical == activeScanCanonical && _uiState.value.isScanning) {
+            return true
+        }
+
+        startScanAndNavigate(url, forceRescan = false)
+        return true
+    }
+
+    override fun onPageStartedIntercept(url: String): Boolean {
+        val check = UrlPolicy.checkNavigationScheme(url)
+        if (check is UrlPolicy.InputResolution.Blocked) {
+            showLocalBlock(url, check.reason, check.scheme)
+            return true
+        }
+
+        val canonical = canonicalForMatch(url)
+        if (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals) {
+            _uiState.update {
+                it.copy(
+                    addressInput = url,
+                    currentUrl = url,
+                    isHome = false,
+                    isLoading = true,
+                )
+            }
+            return false
+        }
+
+        // Unscanned server-side/JS redirect: stop immediately and scan before continuing.
+        if (canonical != activeScanCanonical || !_uiState.value.isScanning) {
+            startScanAndNavigate(url, forceRescan = false)
+        }
+        return true
+    }
+
+    override fun onPageFinished(url: String, canGoBack: Boolean, canGoForward: Boolean) {
+        _uiState.update { state ->
+            if (state.pendingWarning != null || state.blockedResult != null || state.isScanning) {
+                state.copy(canGoBack = canGoBack, canGoForward = canGoForward)
+            } else {
+                state.copy(
+                    addressInput = url.ifBlank { state.addressInput },
+                    currentUrl = url.ifBlank { state.currentUrl },
+                    isLoading = false,
+                    progress = 100,
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                )
+            }
+        }
+    }
+
+    override fun onProgressChanged(progress: Int) {
+        _uiState.update { state ->
+            if (state.isScanning || state.pendingWarning != null || state.blockedResult != null) {
+                state
+            } else {
+                state.copy(
+                    progress = progress,
+                    isLoading = progress in 1..99,
+                )
+            }
+        }
+    }
+
+    override fun onTitleChanged(title: String) {
+        _uiState.update { it.copy(pageTitle = title) }
+    }
+
+    override fun onSslErrorBlocked(url: String) {
+        cancelActiveScan()
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        val safeUrl = UrlScanJson.redactForDisplay(url)
+        _uiState.update {
+            it.copy(
+                isScanning = false,
+                scanningUrl = "",
+                isLoading = false,
+                progress = 0,
+                pendingWarning = null,
+                pendingWarningRawUrl = "",
+                blockedResult = UrlScanResult(
+                    action = ScanAction.BLOCK,
+                    riskLevel = "critical",
+                    riskScore = 100,
+                    scheme = UrlPolicy.extractScheme(url),
+                    normalizedHost = "",
+                    sanitizedUrl = safeUrl.ifBlank { "Untrusted HTTPS connection" },
+                    hasQueryParams = false,
+                    suspiciousIndicators = listOf(
+                        "Invalid, expired, self-signed, or mismatched TLS/SSL certificate",
+                    ),
+                    explanation = "Connection was cancelled immediately because this website failed TLS certificate verification.",
+                    recommendedActions = listOf(
+                        "Do not attempt to bypass certificate errors.",
+                        "Go back to safety or verify the official website address.",
+                    ),
+                    analysisProvider = "local_tls_policy",
+                    isFallback = false,
+                    cached = false,
+                    disclaimer = UrlScanJson.DEFAULT_DISCLAIMER,
+                ),
+                lastScanAction = ScanAction.BLOCK,
+                lastScanScore = 100,
+            )
+        }
+    }
+
+    override fun onLoadError(description: String) {
+        _uiState.update {
+            it.copy(
+                securityNotice = "Could not load page: $description",
+                isNoticeError = true,
+                isLoading = false,
+                progress = 0,
+            )
+        }
+    }
+
+    private fun startScanAndNavigate(url: String, forceRescan: Boolean) {
+        val check = UrlPolicy.checkNavigationScheme(url)
+        if (check is UrlPolicy.InputResolution.Blocked) {
+            showLocalBlock(url, check.reason, check.scheme)
+            return
+        }
+
+        val canonical = canonicalForMatch(url)
+        if (!forceRescan && canonical == activeScanCanonical && _uiState.value.isScanning) {
+            return
+        }
+
+        cancelActiveScan()
+        activeScanCanonical = canonical
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        _commands.tryEmit(WebViewCommand.Stop)
+
+        _uiState.update {
+            it.copy(
+                addressInput = url,
+                isHome = false,
+                isScanning = true,
+                scanningUrl = UrlScanJson.redactForDisplay(url),
+                isLoading = false,
+                progress = 0,
+                pendingWarning = null,
+                pendingWarningRawUrl = "",
+                pendingDownload = null,
+                blockedResult = null,
+                securityNotice = null,
+                isNoticeError = false,
+            )
+        }
+
+        scanJob = viewModelScope.launch {
+            val scanResult = scanRepository.scanUrl(url, includeAi = false)
+            if (activeScanCanonical != canonical) {
+                return@launch
+            }
+            activeScanCanonical = null
+
+            when (scanResult.action) {
+                ScanAction.ALLOW -> {
+                    activeApprovedCanonical = canonical
+                    oneTimeApprovedCanonical = canonical
+                    _uiState.update {
+                        it.copy(
+                            addressInput = url,
+                            currentUrl = url,
+                            isHome = false,
+                            isScanning = false,
+                            scanningUrl = "",
+                            isLoading = true,
+                            progress = 5,
+                            pendingWarning = null,
+                            pendingWarningRawUrl = "",
+                            blockedResult = null,
+                            lastScanAction = ScanAction.ALLOW,
+                            lastScanScore = scanResult.riskScore,
+                        )
+                    }
+                    _commands.tryEmit(WebViewCommand.LoadUrl(url))
+                }
+
+                ScanAction.WARN -> {
+                    _uiState.update {
+                        it.copy(
+                            isScanning = false,
+                            scanningUrl = "",
+                            isLoading = false,
+                            progress = 0,
+                            pendingWarning = scanResult,
+                            pendingWarningRawUrl = url,
+                            blockedResult = null,
+                            lastScanAction = ScanAction.WARN,
+                            lastScanScore = scanResult.riskScore,
+                        )
+                    }
+                }
+
+                ScanAction.BLOCK -> {
+                    userConfirmedWarnCanonicals.remove(canonical)
+                    _uiState.update {
+                        it.copy(
+                            isScanning = false,
+                            scanningUrl = "",
+                            isLoading = false,
+                            progress = 0,
+                            pendingWarning = null,
+                            pendingWarningRawUrl = "",
+                            blockedResult = scanResult,
+                            lastScanAction = ScanAction.BLOCK,
+                            lastScanScore = scanResult.riskScore,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showLocalBlock(url: String, reason: String, scheme: String) {
+        cancelActiveScan()
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        _commands.tryEmit(WebViewCommand.Stop)
+        val safeDisplay = if (scheme.isNotBlank()) "$scheme:[REDACTED]" else UrlScanJson.redactForDisplay(url)
+        _uiState.update {
+            it.copy(
+                isHome = false,
+                isScanning = false,
+                scanningUrl = "",
+                isLoading = false,
+                progress = 0,
+                pendingWarning = null,
+                pendingWarningRawUrl = "",
+                blockedResult = UrlScanResult(
+                    action = ScanAction.BLOCK,
+                    riskLevel = "critical",
+                    riskScore = 95,
+                    scheme = scheme,
+                    normalizedHost = "",
+                    sanitizedUrl = safeDisplay.ifBlank { "[BLOCKED_URI]" },
+                    hasQueryParams = false,
+                    suspiciousIndicators = listOf(reason),
+                    explanation = reason,
+                    recommendedActions = listOf(
+                        "Only open verified HTTP or HTTPS web links in CyberShield Browser.",
+                    ),
+                    analysisProvider = "local_policy",
+                    isFallback = false,
+                    cached = false,
+                    disclaimer = UrlScanJson.DEFAULT_DISCLAIMER,
+                ),
+                lastScanAction = ScanAction.BLOCK,
+                lastScanScore = 95,
+            )
+        }
+    }
+
+    private fun cancelActiveScan() {
+        scanJob?.cancel()
+        scanJob = null
+        downloadScanJob?.cancel()
+        downloadScanJob = null
+        activeScanCanonical = null
+    }
+
+    /**
+     * Normalize empty path vs trailing slash (`https://google.com` == `https://google.com/`)
+     * so WebView canonicalizing the root URL does not trigger a duplicate scan.
+     */
+    private fun canonicalForMatch(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd < 0) return trimmed
+        val afterScheme = schemeEnd + 3
+        val queryOrFrag = trimmed.indexOfAny(charArrayOf('?', '#'), startIndex = afterScheme)
+        val slash = trimmed.indexOf('/', startIndex = afterScheme)
+        return if (slash < 0 && queryOrFrag < 0) {
+            "$trimmed/"
+        } else {
+            trimmed
+        }
+    }
+}
