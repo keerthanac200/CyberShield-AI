@@ -39,6 +39,7 @@ fun SettingsScreen(
     isDefaultBrowser: Boolean,
     onSelectTheme: (AppThemeMode) -> Unit,
     onRequestDefaultBrowser: () -> Unit,
+    onOpenPrivacyCentre: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val semantic = CyberShieldTheme.colors
@@ -200,7 +201,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Privacy info
+                // Privacy Centre entry
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = semantic.cardElevated,
@@ -209,7 +210,7 @@ fun SettingsScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.settings_privacy_title),
@@ -220,6 +221,12 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        OutlinedButton(
+                            onClick = onOpenPrivacyCentre,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(text = stringResource(R.string.action_open_privacy_centre))
+                        }
                     }
                 }
 

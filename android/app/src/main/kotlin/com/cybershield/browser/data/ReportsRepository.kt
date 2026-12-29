@@ -30,6 +30,9 @@ class ReportsRepository(
         reportId: String,
     ): ReportsOutcome<ReportDeleteResult> = api.deleteReport(reportId = reportId)
 
+    suspend fun deleteAllReports(): ReportsOutcome<ReportBulkDeleteResult> =
+        api.deleteAllReports()
+
     companion object {
         const val DEFAULT_PAGE_SIZE = 20
     }

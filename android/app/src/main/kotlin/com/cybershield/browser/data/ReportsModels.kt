@@ -92,6 +92,14 @@ data class ReportDeleteResult(
 )
 
 /**
+ * Confirmation payload returned by `DELETE /api/v1/reports`.
+ */
+data class ReportBulkDeleteResult(
+    val success: Boolean,
+    val deletedCount: Int,
+)
+
+/**
  * Pure Kotlin JSON parser for CyberShield AI Reports API endpoints.
  * Reuses [MinimalJsonParser] from `UrlScanModels.kt` to avoid extra dependencies.
  */
@@ -170,6 +178,14 @@ object ReportsJson {
         val success = (root["success"] as? Boolean) ?: return null
         val deletedId = optionalString(root["deleted_id"]) ?: return null
         return ReportDeleteResult(success = success, deletedId = deletedId)
+    }
+
+    fun parseBulkDeleteResult(rawJson: String): ReportBulkDeleteResult? {
+        val root = parseRootObject(rawJson) ?: return null
+        val success = (root["success"] as? Boolean) ?: return null
+        val deletedCount = (root["deleted_count"] as? Number)?.toInt()?.coerceAtLeast(0)
+            ?: return null
+        return ReportBulkDeleteResult(success = success, deletedCount = deletedCount)
     }
 
     private fun parseSummaryItem(obj: Map<*, *>): ReportSummaryItem? {

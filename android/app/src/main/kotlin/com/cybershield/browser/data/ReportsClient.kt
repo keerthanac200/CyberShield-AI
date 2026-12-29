@@ -47,6 +47,9 @@ interface ReportsApi {
     suspend fun deleteReport(
         reportId: String,
     ): ReportsOutcome<ReportDeleteResult>
+
+    suspend fun deleteAllReports(): ReportsOutcome<ReportBulkDeleteResult> =
+        ReportsOutcome.Error(httpCode = null, message = "Bulk deletion is unavailable.")
 }
 
 /**
@@ -125,6 +128,14 @@ class HttpReportsClient(
             method = "DELETE",
             pathAndQuery = "/api/v1/reports/$canonicalId",
             parser = ReportsJson::parseDeleteResult,
+        )
+    }
+
+    override suspend fun deleteAllReports(): ReportsOutcome<ReportBulkDeleteResult> {
+        return executeJsonRequest(
+            method = "DELETE",
+            pathAndQuery = "/api/v1/reports",
+            parser = ReportsJson::parseBulkDeleteResult,
         )
     }
 

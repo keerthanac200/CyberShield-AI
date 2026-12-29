@@ -52,6 +52,10 @@ data class ReportsUiState(
     val detailError: String? = null,
     val pendingDeleteReportId: String? = null,
     val isDeleting: Boolean = false,
+    val pendingBulkDelete: Boolean = false,
+    val isBulkDeleting: Boolean = false,
+    val privacyStatusMessage: String? = null,
+    val isPrivacyStatusError: Boolean = false,
     val statusMessage: String? = null,
     val isStatusError: Boolean = false,
     // Home dashboard state (strictly real backend URL records)
@@ -490,6 +494,126 @@ class ReportsViewModel(
 
     fun dismissStatusMessage() {
         _uiState.update { it.copy(statusMessage = null, isStatusError = false) }
+    }
+
+    fun requestBulkDelete() {
+        if (_uiState.value.isBulkDeleting) return
+        _uiState.update { it.copy(pendingBulkDelete = true) }
+    }
+
+    fun cancelBulkDelete() {
+        if (_uiState.value.isBulkDeleting) return
+        _uiState.update { it.copy(pendingBulkDelete = false) }
+    }
+
+    fun dismissPrivacyStatusMessage() {
+        _uiState.update { it.copy(privacyStatusMessage = null, isPrivacyStatusError = false) }
+    }
+
+    fun notifyLocalDataCleared() {
+        _uiState.update {
+            it.copy(
+                privacyStatusMessage = "Local WebView cookies, cache, storage, and history cleared.",
+                isPrivacyStatusError = false,
+            )
+        }
+    }
+
+    fun confirmBulkDelete() {
+        if (_uiState.value.isBulkDeleting) return
+        _uiState.update {
+            it.copy(
+                isBulkDeleting = true,
+                privacyStatusMessage = null,
+                isPrivacyStatusError = false,
+            )
+        }
+        viewModelScope.launch {
+            when (val outcome = repository.deleteAllReports()) {
+                is ReportsOutcome.Success -> {
+                    val count = outcome.data.deletedCount
+                    val message = if (count == 1) {
+                        "Deleted 1 saved record."
+                    } else {
+                        "Deleted $count saved records."
+                    }
+                    _uiState.update { current ->
+                        current.copy(
+                            pendingBulkDelete = false,
+                            isBulkDeleting = false,
+                            items = emptyList(),
+                            recentActivity = emptyList(),
+                            totalCount = 0,
+                            currentPage = 1,
+                            totalPages = 0,
+                            selectedReportId = null,
+                            selectedDetail = null,
+                            detailError = null,
+                            detailOffline = false,
+                            summary = null,
+                            dashboardStats = DashboardStats(
+                                websitesScanned = 0,
+                                safeWebsites = 0,
+                                suspiciousWebsites = 0,
+                                blockedThreats = 0,
+                                actionBreakdownComplete = true,
+                            ),
+                            privacyStatusMessage = message,
+                            isPrivacyStatusError = false,
+                            statusMessage = message,
+                            isStatusError = false,
+                        )
+                    }
+                    refreshSummaryQuietly()
+                    loadDashboard(forceRefresh = true)
+                }
+
+                is ReportsOutcome.Offline -> _uiState.update {
+                    it.copy(
+                        pendingBulkDelete = false,
+                        isBulkDeleting = false,
+                        privacyStatusMessage = outcome.message,
+                        isPrivacyStatusError = true,
+                    )
+                }
+
+                is ReportsOutcome.Timeout -> _uiState.update {
+                    it.copy(
+                        pendingBulkDelete = false,
+                        isBulkDeleting = false,
+                        privacyStatusMessage = outcome.message,
+                        isPrivacyStatusError = true,
+                    )
+                }
+
+                is ReportsOutcome.NotFound -> _uiState.update {
+                    it.copy(
+                        pendingBulkDelete = false,
+                        isBulkDeleting = false,
+                        privacyStatusMessage = outcome.message,
+                        isPrivacyStatusError = true,
+                    )
+                }
+
+                is ReportsOutcome.ServiceUnavailable -> _uiState.update {
+                    it.copy(
+                        pendingBulkDelete = false,
+                        isBulkDeleting = false,
+                        privacyStatusMessage = outcome.message,
+                        isPrivacyStatusError = true,
+                    )
+                }
+
+                is ReportsOutcome.Error -> _uiState.update {
+                    it.copy(
+                        pendingBulkDelete = false,
+                        isBulkDeleting = false,
+                        privacyStatusMessage = outcome.message,
+                        isPrivacyStatusError = true,
+                    )
+                }
+            }
+        }
     }
 
     private fun fetchListAndSummary(isRefresh: Boolean) {

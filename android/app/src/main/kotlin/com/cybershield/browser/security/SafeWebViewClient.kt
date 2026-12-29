@@ -12,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -47,6 +48,22 @@ fun configureSecureWebView(webView: WebView) {
 
     // Explicitly avoid registering any @JavascriptInterface bridge.
     webView.isLongClickable = true
+}
+
+/**
+ * Clears local WebView browsing data (cookies, WebStorage, cache, form data, and history).
+ */
+fun clearSecureWebViewData(webView: WebView?) {
+    CookieManager.getInstance().apply {
+        removeAllCookies(null)
+        flush()
+    }
+    WebStorage.getInstance().deleteAllData()
+    webView?.apply {
+        clearCache(true)
+        clearHistory()
+        clearFormData()
+    }
 }
 
 /**

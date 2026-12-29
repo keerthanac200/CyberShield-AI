@@ -175,6 +175,18 @@ def get_database_url() -> str | None:
     if not raw.startswith(("postgresql://", "postgres://")):
         logger.warning("Ignoring DATABASE_URL with unsupported scheme (expected postgresql://).")
         return None
+    from urllib.parse import parse_qs, urlsplit
+
+    try:
+        parsed = urlsplit(raw)
+        host = (parsed.hostname or "").lower()
+        ssl_values = [v.lower() for v in parse_qs(parsed.query).get("sslmode", ())]
+        is_local = host in {"localhost", "127.0.0.1", "::1"}
+        if not is_local and ("disable" in ssl_values or "allow" in ssl_values):
+            logger.warning("DATABASE_URL specifies a non-strict sslmode for a non-local host.")
+    except ValueError:
+        logger.warning("Ignoring malformed DATABASE_URL value.")
+        return None
     return raw
 
 

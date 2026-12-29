@@ -49,6 +49,7 @@ import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.security.SafeDownloader
 import com.cybershield.browser.security.SafeWebChromeClient
 import com.cybershield.browser.security.SafeWebViewClient
+import com.cybershield.browser.security.clearSecureWebViewData
 import com.cybershield.browser.security.configureSecureWebView
 import com.cybershield.browser.ui.components.ApkDownloadDialog
 import com.cybershield.browser.ui.components.AppTab
@@ -59,6 +60,7 @@ import com.cybershield.browser.ui.components.BrowserToolbar
 import com.cybershield.browser.ui.components.CyberShieldBottomNav
 import com.cybershield.browser.ui.components.CyberShieldLogoMark
 import com.cybershield.browser.ui.components.HomeScreen
+import com.cybershield.browser.ui.components.PrivacyCentreScreen
 import com.cybershield.browser.ui.components.ReportsScreen
 import com.cybershield.browser.ui.components.SettingsScreen
 import com.cybershield.browser.ui.components.WarningOverlay
@@ -82,6 +84,7 @@ fun BrowserScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showPrivacyCentre by remember { mutableStateOf(false) }
 
     // Initial live dashboard fetch on startup.
     LaunchedEffect(reportsViewModel) {
@@ -118,6 +121,7 @@ fun BrowserScreen(
     val openTab: (AppTab) -> Unit = { tab ->
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+        showPrivacyCentre = false
         currentTab = tab
         when (tab) {
             AppTab.HOME -> reportsViewModel?.loadDashboard(forceRefresh = true)
@@ -183,11 +187,13 @@ fun BrowserScreen(
     }
 
     val handleBack = currentTab != AppTab.HOME ||
+        showPrivacyCentre ||
         state.pendingDownload != null ||
         reportsState.selectedReportId != null
     BackHandler(enabled = handleBack) {
         when {
             state.pendingDownload != null -> viewModel.cancelPendingDownload()
+            showPrivacyCentre -> showPrivacyCentre = false
             currentTab == AppTab.HISTORY && reportsState.selectedReportId != null -> {
                 reportsViewModel?.closeReportDetail()
             }
@@ -409,13 +415,31 @@ fun BrowserScreen(
                 }
 
                 AppTab.SETTINGS -> {
-                    SettingsScreen(
-                        themeMode = themeMode,
-                        isDefaultBrowser = state.isDefaultBrowser,
-                        onSelectTheme = onSelectTheme,
-                        onRequestDefaultBrowser = onRequestDefaultBrowser,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (showPrivacyCentre) {
+                        PrivacyCentreScreen(
+                            reportsState = reportsState,
+                            onBack = { showPrivacyCentre = false },
+                            onClearWebViewData = {
+                                clearSecureWebViewData(webViewRef)
+                                viewModel.updateHistoryState(canGoBack = false, canGoForward = false)
+                                reportsViewModel?.notifyLocalDataCleared()
+                            },
+                            onRequestDeleteAllHistory = { reportsViewModel?.requestBulkDelete() },
+                            onCancelDeleteAllHistory = { reportsViewModel?.cancelBulkDelete() },
+                            onConfirmDeleteAllHistory = { reportsViewModel?.confirmBulkDelete() },
+                            onDismissPrivacyStatus = { reportsViewModel?.dismissPrivacyStatusMessage() },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SettingsScreen(
+                            themeMode = themeMode,
+                            isDefaultBrowser = state.isDefaultBrowser,
+                            onSelectTheme = onSelectTheme,
+                            onRequestDefaultBrowser = onRequestDefaultBrowser,
+                            onOpenPrivacyCentre = { showPrivacyCentre = true },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

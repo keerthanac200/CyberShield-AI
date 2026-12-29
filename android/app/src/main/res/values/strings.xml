@@ -108,7 +108,7 @@
     <string name="label_filter_risk">Risk Level</string>
     <string name="assistant_title">Cyber Safety Assistant</string>
     <string name="assistant_subtitle">Student cybersecurity guidance</string>
-    <string name="assistant_privacy_banner">Privacy reminder: Never share OTPs, passwords, PINs, CVVs, or card numbers here.</string>
+    <string name="assistant_privacy_banner">Privacy reminder: Never share OTPs, passwords, PINs, CVVs, or card numbers. Messages are redacted for known patterns and may be processed by Google Gemini.</string>
     <string name="assistant_empty_title">How can CyberShield AI help?</string>
     <string name="assistant_empty_body">Ask CyberShield AI about suspicious messages, links or online scams.</string>
     <string name="assistant_try_asking">Common questions</string>
@@ -121,7 +121,22 @@
     <string name="settings_appearance_desc">Choose how CyberShield AI looks. Your selection is saved on this device.</string>
     <string name="settings_security_title">Browser Security</string>
     <string name="settings_privacy_title">Privacy &amp; Data Protection</string>
-    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting or fetching submitted links. Query parameters, fragments, passwords, OTPs, PINs, and CVVs are redacted before saving history. Each installation uses a random anonymous device identifier (no account required).</string>
+    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting or fetching submitted links. Query parameters, fragments, passwords, OTPs, PINs, CVVs, emails, phone numbers, and UPI IDs are redacted before Gemini processing or saving history. Each installation uses a random anonymous device identifier (not an account login).</string>
+    <string name="privacy_centre_title">Privacy Centre</string>
+    <string name="privacy_centre_subtitle">How CyberShield AI handles your data</string>
+    <string name="action_open_privacy_centre">Open Privacy Centre</string>
+    <string name="privacy_clear_webview_title">Clear WebView Browsing Data</string>
+    <string name="privacy_clear_webview_desc">Removes local cookies, cached pages, site storage, form data, and back/forward history stored on this device.</string>
+    <string name="action_clear_webview_data">Clear Browsing Data</string>
+    <string name="privacy_clear_webview_confirm_title">Clear local browsing data?</string>
+    <string name="privacy_clear_webview_confirm_body">This removes cookies, cache, site storage, form data, and WebView history stored inside CyberShield Browser on this device.</string>
+    <string name="privacy_delete_all_title">Delete All Browsing History</string>
+    <string name="privacy_delete_all_desc">Permanently deletes every saved analysis record scoped to this device from the CyberShield AI backend.</string>
+    <string name="action_delete_all_history">Delete All History</string>
+    <string name="privacy_delete_all_confirm_title">Delete all saved history?</string>
+    <string name="privacy_delete_all_confirm_body">This permanently removes all saved URL and analysis records for this device from the server. This action cannot be undone.</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_delete_all">Delete All</string>
     <string name="settings_about_title">About CyberShield AI</string>
     <string name="settings_about_body">CyberShield AI is a student-focused cyber safety browser built with Kotlin, Jetpack Compose, and Android WebView, connected to the CyberShield AI FastAPI analysis service.</string>
 </resources>

@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
                 return ChatViewModel(
                     api = HttpChatClient(
                         baseUrl = BuildConfig.API_BASE_URL,
-                        clientIdProvider = clientIdStore::getClientId,
+                        clientIdProvider = null,
                     ),
                 ) as T
             }
