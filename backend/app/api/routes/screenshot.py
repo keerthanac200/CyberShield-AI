@@ -1,4 +1,4 @@
-"""Screenshot-Based Scam Detection API route using EasyOCR + centralized AI service."""
+"""Screenshot-Based Scam Detection API route using RapidOCR + centralized AI service."""
 
 import secrets
 from pathlib import Path
@@ -44,7 +44,7 @@ async def analyze_screenshot(
     file: UploadFile = File(..., description="Screenshot image (JPG, JPEG, or PNG)."),
     client_id: str | None = Depends(optional_client_id),
 ) -> ScreenshotAnalysisResponse:
-    """Validate an uploaded screenshot, extract text with EasyOCR, and analyze via AI service."""
+    """Validate an uploaded screenshot, extract text with RapidOCR, and analyze via AI service."""
     safe_name, content_type, image_bytes = await validate_screenshot_upload(file)
     anonymous_filename = _generate_anonymous_filename(safe_name, content_type)
     del safe_name

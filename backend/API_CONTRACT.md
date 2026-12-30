@@ -185,7 +185,7 @@ Host: 127.0.0.1:8000
 ## 4. Screenshot-Based Scam Detection
 
 - **Method & Path:** `POST /api/v1/analyze/screenshot`
-- **Purpose:** Validate an uploaded screenshot in memory, extract readable text with lazy-loaded EasyOCR (CPU mode by default), and analyze extracted text via the centralized AI service.
+- **Purpose:** Validate an uploaded screenshot in memory, extract readable text with lazy-loaded RapidOCR + ONNX Runtime (CPU mode, bundled PP-OCRv6 models), and analyze extracted text via the centralized AI service.
 - **Accepted Content Types:** `multipart/form-data`
 - **Required Request Fields:**
   - `file` (`UploadFile`) — Supported formats: `.jpg`, `.jpeg`, `.png` (`image/jpeg`, `image/png`). Default max upload size: `5 MB` (`MAX_UPLOAD_SIZE_MB`). Max image dimensions: `10000×10000`, default max pixels: `25,000,000` (`OCR_MAX_IMAGE_PIXELS`).
@@ -196,7 +196,7 @@ Host: 127.0.0.1:8000
   - `415` — Unsupported file extension/MIME type or file content magic bytes do not match JPG/PNG.
   - `422` — Missing `file` form field.
   - `500` — OCR text extraction failure or unexpected internal error (no internal trace exposed).
-  - `503` — EasyOCR initialization failure (e.g., unavailable weights/engine).
+  - `503` — RapidOCR / ONNX Runtime initialization failure.
 
 ### Example Request (`multipart/form-data`)
 ```bash
@@ -417,7 +417,7 @@ Host: 127.0.0.1:8000
 2. When `POST /api/v1/analyze/screenshot` returns `risk_level: null`, display the explanation and guide the user to re-upload a clearer image or use `POST /api/v1/analyze/message` rather than showing a "Safe" badge.
 3. Never ask users to enter passwords, OTPs, PINs, CVVs, or full card numbers into any CyberShield AI form.
 4. Show `analysis_provider` and `is_fallback` transparently when useful (e.g., indicate when rule-based fallback analyzed a message).
-5. On Windows local development, the first real `POST /api/v1/analyze/screenshot` call may take longer while EasyOCR initializes and loads English model weights.
+5. On the first real `POST /api/v1/analyze/screenshot` call, processing may take longer while RapidOCR initializes its lazy-loaded ONNX Runtime session (using bundled PP-OCRv6 models; no runtime downloads).
 
 ---
 

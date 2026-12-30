@@ -9,7 +9,7 @@ Backend API service for CyberShield AI (developed independently inside `backend/
 - **Stage 3**: Python compatibility check, virtual environment, dependencies & base FastAPI app — Done
 - **Stage 4**: Four `/api/v1/` endpoints, Pydantic schemas, validation/security utilities, verified India emergency data & tests — Done
 - **Stage 5**: Centralized Gemini AI service (via HTTPX) with rule-based fallback, connected to `POST /api/v1/analyze/message` — Done
-- **Stage 6**: Lazy-loaded EasyOCR service connected to `POST /api/v1/analyze/screenshot` + centralized AI analysis — Done
+- **Stage 6**: Lazy-loaded RapidOCR + ONNX Runtime CPU service connected to `POST /api/v1/analyze/screenshot` + centralized AI analysis — Done
 - **Stage 7**: Enhanced Emergency Assistance (8 categories) & deterministic Incident Guidance (10 situations) with verified India resources — Done
 - **Stage 8**: Backend integration readiness, `API_CONTRACT.md`, CORS/security/OpenAPI audit & full regression testing — Done
 - **Stage 9**: Deployment preparation (`Dockerfile`, `.dockerignore`, `DEPLOYMENT.md`, safe `/health`, production lifespan) — Done *(Frontend integration pending Bhuvana's frontend completion)*

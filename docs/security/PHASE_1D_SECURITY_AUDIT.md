@@ -83,7 +83,7 @@ Summary: Zero XSS sinks, zero hardcoded secrets, clean `localStorage` footprint.
 ## F. Dependency Security Inventory (Static Manifest Inspection)
 *No online CVE scanner (`pip-audit`/`npm audit`) was run due to sandbox network isolation and avoiding unsolicited upgrades.*
 
-- **Backend (`backend/requirements.txt`, Python 3.14.7):** All 25 runtime packages are exact-pinned (`fastapi==0.168.4`, `uvicorn==0.58.0`, `pydantic==2.14.4`, `httpx==0.29.0`, `python-dotenv==1.2.4`, `python-multipart==0.0.37`, `psycopg==3.3.11`, `pillow==13.0.0`, `rapidocr==3.10.1`, `onnxruntime==1.32.0`, etc.). Recommended periodic CI check: `pip-audit -r backend/requirements.txt`.
+- **Backend (`backend/requirements.txt`, Python 3.14.7):** All 24 runtime packages are exact-pinned (`fastapi==0.168.4`, `uvicorn==0.58.0`, `pydantic==2.14.4`, `httpx==0.29.0`, `python-dotenv==1.2.4`, `python-multipart==0.0.37`, `psycopg==3.3.11`, `pillow==13.0.0`, `rapidocr==3.10.1`, `onnxruntime==1.32.0`, etc.). Recommended periodic CI check: `pip-audit -r backend/requirements.txt`.
 - **Android (`android/gradle/libs.versions.toml`):** Minimal, modern AndroidX/Compose dependencies (AGP `9.0.1`, Kotlin `2.3.20`, Compose BOM `2026.03.01`, Core KTX `1.18.0`, Lifecycle `2.10.0`). **Zero** third-party HTTP, JSON, analytics, or ad SDKs.
 - **Frontend (`origin/frontend-bhuvana:frontend/package.json`):** Minimal modern stack (`react ^19.3.1`, `react-router-dom ^7.18.8`, `lucide-react ^1.96.0`, `vite ^8.4.6`, `tailwindcss ^4.3.5`). Recommend Bhuvana run `npm audit --omit=dev` locally.
 
