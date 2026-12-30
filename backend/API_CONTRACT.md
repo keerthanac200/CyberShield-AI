@@ -631,3 +631,21 @@ X-Client-Id: 550e8400-e29b-41d4-a716-446655440000
   "disclaimer": "CyberShield AI provides educational cyber-safety guidance and cannot verify live links, recruiters, scholarships, or messages as guaranteed safe. Never share OTPs, passwords, PINs, CVVs, or full card details with this chatbot or anyone else."
 }
 ```
+
+---
+
+## Rate Limiting & HTTP `429`
+
+All `/api/v1/*` routes (excluding `OPTIONS` preflight) are protected by a per-process, two-layer sliding-window rate limiter (`60s` default window):
+
+| Endpoint Bucket | Per-Client Default (Layer 1) | Global Default (Layer 2) |
+| :--- | :---: | :---: |
+| `POST /api/v1/analyze/message` | `20` / min | `120` / min |
+| `POST /api/v1/analyze/screenshot` | `10` / min | `40` / min |
+| `POST /api/v1/chat` | `20` / min | `120` / min |
+| `POST /api/v1/analyze/url` | `60` / min | `300` / min |
+| Other `/api/v1/*` routes | `120` / min | `600` / min |
+
+- **`429 Too Many Requests`:** Returned with JSON body `{"detail": "Too many requests. Please wait before trying again."}`, a **`Retry-After`** header (integer seconds), standard security headers (`nosniff`, `DENY`, `no-referrer`), `Cache-Control: no-store`, and CORS headers for allowed origins.
+- **Trusted proxy defaults:** `RATE_LIMIT_TRUSTED_PROXIES=""` and `RATE_LIMIT_TRUSTED_PROXY_HOPS=0`. `X-Forwarded-For` is **not** currently trusted, and `X-Real-IP` is never trusted. Proxy trust must remain disabled until Render's actual proxy chain is independently verified.
+- **Limitations:** While proxy trust is disabled, Layer 1 per-client caps are inactive and only Layer 2 global safety caps run; one abusive client exhausting a shared global bucket can temporarily trigger `429` responses for other users. Counters are in-memory per process and reset on restarts or deploys.

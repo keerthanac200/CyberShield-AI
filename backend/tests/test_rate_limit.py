@@ -3,11 +3,13 @@
 import io
 import logging
 import os
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
 from app.main import app
 from app.services.report_service import InMemoryReportRepository, set_report_repository
@@ -115,6 +117,66 @@ class TestRateLimitConfigAndProxyResolution(unittest.TestCase):
         # Malformed hop returns None safely.
         self.assertIsNone(resolve_verified_client_ip(_fake_request("10.0.0.5", xff="not-an-ip"), cfg.trusted_proxies))
 
+    def test_multiple_xff_header_lines_joined_safely(self) -> None:
+        raw_headers = [
+            (b"x-forwarded-for", b"1.2.3.4"),
+            (b"x-forwarded-for", b"198.51.100.42"),
+        ]
+        req = SimpleNamespace(client=SimpleNamespace(host="10.0.0.5"), headers=Headers(raw=raw_headers))
+        # Spoofed first header must NOT win; rightmost appended header is extracted.
+        self.assertEqual(resolve_verified_client_ip(req, (), trusted_proxy_hops=1), "198.51.100.42")
+        # With CIDR mode matching peer, walks right-to-left across joined header lines.
+        with patch.dict(os.environ, {"RATE_LIMIT_TRUSTED_PROXIES": "10.0.0.0/8"}, clear=True):
+            cfg = load_rate_limit_config()
+        self.assertEqual(resolve_verified_client_ip(req, cfg.trusted_proxies, trusted_proxy_hops=0), "198.51.100.42")
+
+    def test_spoofed_first_xff_header_followed_by_proxy_header_cannot_bypass(self) -> None:
+        env = {
+            "AI_PROVIDER": "rule_based",
+            "RATE_LIMIT_ENABLED": "true",
+            "RATE_LIMIT_MESSAGE_MAX": "1",
+            "RATE_LIMIT_GLOBAL_MESSAGE_MAX": "10",
+            "RATE_LIMIT_TRUSTED_PROXY_HOPS": "1",
+        }
+        client = TestClient(app)
+        reset_rate_limiter()
+        with patch.dict(os.environ, env, clear=False):
+            r1 = client.post(
+                "/api/v1/analyze/message",
+                json={"message": "first"},
+                headers=[("X-Forwarded-For", "1.1.1.1"), ("X-Forwarded-For", "198.51.100.77")],
+            )
+            r2 = client.post(
+                "/api/v1/analyze/message",
+                json={"message": "second"},
+                headers=[("X-Forwarded-For", "2.2.2.2"), ("X-Forwarded-For", "198.51.100.77")],
+            )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 429)
+        reset_rate_limiter()
+
+    def test_trusted_proxy_hops_with_missing_request_client(self) -> None:
+        req = SimpleNamespace(
+            client=None,
+            headers=Headers(raw=[(b"x-forwarded-for", b"1.2.3.4, 198.51.100.88")]),
+        )
+        self.assertEqual(resolve_verified_client_ip(req, (), trusted_proxy_hops=1), "198.51.100.88")
+        # Still returns None when proxy trust is disabled.
+        self.assertIsNone(resolve_verified_client_ip(req, (), trusted_proxy_hops=0))
+
+    def test_cidr_takes_precedence_when_both_proxy_settings_present(self) -> None:
+        # With peer matching trusted CIDR, CIDR walks past 172.16.0.2 even though hops=1.
+        req = SimpleNamespace(
+            client=SimpleNamespace(host="10.0.0.5"),
+            headers=Headers(raw=[(b"x-forwarded-for", b"1.2.3.4, 198.51.100.9, 172.16.0.2")]),
+        )
+        with patch.dict(os.environ, {"RATE_LIMIT_TRUSTED_PROXIES": "10.0.0.0/8,172.16.0.0/12"}, clear=True):
+            cfg = load_rate_limit_config()
+        self.assertEqual(
+            resolve_verified_client_ip(req, cfg.trusted_proxies, trusted_proxy_hops=1),
+            "198.51.100.9",
+        )
+
 
 class TestInMemoryRateLimiterUnit(unittest.TestCase):
     def test_sliding_window_expiry_and_retry_after(self) -> None:
@@ -180,6 +242,85 @@ class TestInMemoryRateLimiterUnit(unittest.TestCase):
         )
         self.assertFalse(blocked.allowed)
         self.assertEqual(blocked.scope, "global")
+
+    def test_layer1_rejection_does_not_consume_global_quota(self) -> None:
+        limiter = InMemoryRateLimiter()
+        # Client A hits per-client limit of 1; global limit is 2.
+        a1 = limiter.check_two_layer(
+            bucket="analyze_message",
+            client_ip="198.51.100.1",
+            client_limit=1,
+            global_limit=2,
+            window_seconds=60,
+            max_buckets=100,
+            now=10.0,
+        )
+        a2 = limiter.check_two_layer(
+            bucket="analyze_message",
+            client_ip="198.51.100.1",
+            client_limit=1,
+            global_limit=2,
+            window_seconds=60,
+            max_buckets=100,
+            now=11.0,
+        )
+        # Client B must still get 1 request allowed (global quota was not consumed by a2).
+        b1 = limiter.check_two_layer(
+            bucket="analyze_message",
+            client_ip="198.51.100.2",
+            client_limit=1,
+            global_limit=2,
+            window_seconds=60,
+            max_buckets=100,
+            now=12.0,
+        )
+        c1 = limiter.check_two_layer(
+            bucket="analyze_message",
+            client_ip="198.51.100.3",
+            client_limit=1,
+            global_limit=2,
+            window_seconds=60,
+            max_buckets=100,
+            now=13.0,
+        )
+        self.assertTrue(a1.allowed)
+        self.assertFalse(a2.allowed)
+        self.assertEqual(a2.scope, "client")
+        self.assertTrue(b1.allowed)
+        self.assertFalse(c1.allowed)
+        self.assertEqual(c1.scope, "global")
+
+    def test_concurrent_check_two_layer_enforces_exact_quota(self) -> None:
+        limiter = InMemoryRateLimiter()
+        total_threads = 30
+        global_cap = 10
+        barrier = threading.Barrier(total_threads)
+        results: list[bool] = []
+        results_lock = threading.Lock()
+
+        def worker(idx: int) -> None:
+            barrier.wait()
+            decision = limiter.check_two_layer(
+                bucket="chat",
+                client_ip=f"198.51.100.{idx}",
+                client_limit=5,
+                global_limit=global_cap,
+                window_seconds=60,
+                max_buckets=1000,
+                now=50.0,
+            )
+            with results_lock:
+                results.append(decision.allowed)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(total_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(len(results), total_threads)
+        self.assertEqual(sum(1 for allowed in results if allowed), global_cap)
+        self.assertEqual(sum(1 for allowed in results if not allowed), total_threads - global_cap)
 
 
 class TestRateLimitMiddlewareIntegration(unittest.TestCase):

@@ -304,7 +304,12 @@ def resolve_verified_client_ip(
        instead of wrongly throttling all users sharing a single proxy IP.
     """
     peer_host = request.client.host if request.client and request.client.host else ""
-    xff = request.headers.get("x-forwarded-for", "")
+    xff_values = (
+        request.headers.getlist("x-forwarded-for")
+        if hasattr(request.headers, "getlist")
+        else [request.headers.get("x-forwarded-for", "")]
+    )
+    xff = ", ".join(val for val in xff_values if val)
     hops = [part.strip() for part in xff.split(",") if part.strip()] if xff else []
 
     if trusted_proxies and peer_host and _is_trusted_ip(peer_host, trusted_proxies):

@@ -43,6 +43,16 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 - `OCR_MAX_CONCURRENCY` (default `1`) — limits simultaneous OCR inference calls without blocking the FastAPI event loop.
 - `OCR_WARMUP_ON_STARTUP` (default `false`) — keeps startup fast and avoids eager OCR memory use.
 
+## Rate Limiting
+
+The backend applies zero-dependency, per-process two-layer sliding-window rate limiting (`60s` window) across `/api/v1/*`:
+
+- **Layer 2 (global per-process safety caps — always active):** Message `120`, Screenshot `40`, Chat `120`, URL `300`, General `600`.
+- **Layer 1 (per-client IP — active only when proxy trust is verified):** Message `20`, Screenshot `10`, Chat `20`, URL `60`, General `120`.
+- **Exceeded response:** HTTP `429 Too Many Requests` with `Retry-After` header (seconds), baseline security headers, `Cache-Control: no-store`, and CORS headers.
+- **Trusted proxy defaults:** `RATE_LIMIT_TRUSTED_PROXIES=""` and `RATE_LIMIT_TRUSTED_PROXY_HOPS=0` (`X-Forwarded-For` is **not** trusted by default, and `X-Real-IP` is never trusted). Proxy trust must remain disabled until Render's actual proxy chain is independently verified.
+- **Limitation:** Counters are per-process in memory (reset on restart/deploy) and unshared across instances; while proxy trust is disabled, one abusive client exhausting a shared global cap can temporarily cause `429` responses for other users.
+
 ## Run Tests
 
 ```powershell
