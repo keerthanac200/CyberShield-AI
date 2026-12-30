@@ -401,6 +401,121 @@ class TestReportsApiAndIsolation(unittest.TestCase):
                 for secret in secrets:
                     self.assertNotIn(secret, blob)
 
+    def test_nil_uuid_characterizes_current_acceptance(self) -> None:
+        nil_uuid = "00000000-0000-0000-0000-000000000000"
+        headers = {"X-Client-Id": nil_uuid}
+        save_resp = self.client.post(
+            "/api/v1/analyze/url",
+            headers=headers,
+            json={"url": "https://example.org"},
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        report_id = save_resp.json()["report_id"]
+        self.assertIsNotNone(report_id)
+        list_resp = self.client.get("/api/v1/reports", headers=headers)
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.json()["total"], 1)
+        self.assertEqual(self.repo.raw_records_for_test()[0].client_scope, nil_uuid)
+
+    def test_non_v4_uuids_characterize_current_acceptance(self) -> None:
+        uuid_v1 = str(uuid.uuid1())
+        uuid_v5 = str(uuid.uuid5(uuid.NAMESPACE_DNS, "cybershield.example"))
+        for candidate in (uuid_v1, uuid_v5):
+            with self.subTest(client_id=candidate):
+                headers = {"X-Client-Id": candidate}
+                resp = self.client.post(
+                    "/api/v1/analyze/url",
+                    headers=headers,
+                    json={"url": "https://example.com"},
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertIsNotNone(resp.json()["report_id"])
+                listing = self.client.get("/api/v1/reports", headers=headers)
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual(listing.json()["total"], 1)
+
+    def test_uuid_canonicalization_matches_same_client_scope(self) -> None:
+        saved_id = self.client.post(
+            "/api/v1/analyze/url",
+            headers={"X-Client-Id": _CLIENT_A},
+            json={"url": "https://wikipedia.org"},
+        ).json()["report_id"]
+        self.assertIsNotNone(saved_id)
+
+        variants = (
+            _CLIENT_A.upper(),
+            _CLIENT_A.replace("-", ""),
+            f"  {_CLIENT_A}  ",
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                headers = {"X-Client-Id": variant}
+                listing = self.client.get("/api/v1/reports", headers=headers)
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual(listing.json()["total"], 1)
+                detail = self.client.get(f"/api/v1/reports/{saved_id}", headers=headers)
+                self.assertEqual(detail.status_code, 200)
+                self.assertEqual(detail.json()["id"], saved_id)
+
+        self.assertEqual(self.repo.raw_records_for_test()[0].client_scope, _CLIENT_A)
+
+    def test_whitespace_only_client_id_behavior(self) -> None:
+        headers = {"X-Client-Id": "   "}
+        opt_resp = self.client.post(
+            "/api/v1/analyze/url",
+            headers=headers,
+            json={"url": "https://wikipedia.org"},
+        )
+        self.assertEqual(opt_resp.status_code, 200)
+        self.assertIsNone(opt_resp.json()["report_id"])
+        self.assertEqual(len(self.repo.raw_records_for_test()), 0)
+
+        self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/reports/summary", headers=headers).status_code, 422)
+        self.assertEqual(self.client.delete("/api/v1/reports", headers=headers).status_code, 422)
+
+    def test_delete_invalid_report_id_returns_422(self) -> None:
+        saved_id = self.client.post(
+            "/api/v1/analyze/url",
+            headers={"X-Client-Id": _CLIENT_A},
+            json={"url": "https://wikipedia.org"},
+        ).json()["report_id"]
+        resp = self.client.delete(
+            "/api/v1/reports/not-a-uuid",
+            headers={"X-Client-Id": _CLIENT_A},
+        )
+        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(
+            self.client.get(f"/api/v1/reports/{saved_id}", headers={"X-Client-Id": _CLIENT_A}).status_code,
+            200,
+        )
+
+    def test_invalid_and_other_client_ids_cannot_access_saved_report(self) -> None:
+        saved_id = self.client.post(
+            "/api/v1/analyze/url",
+            headers={"X-Client-Id": _CLIENT_A},
+            json={"url": "https://wikipedia.org"},
+        ).json()["report_id"]
+
+        for bad_header in ("not-a-uuid", "   ", "12345"):
+            with self.subTest(bad_header=bad_header):
+                headers = {"X-Client-Id": bad_header}
+                self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 422)
+                self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 422)
+                self.assertEqual(self.client.delete(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 422)
+
+        for other_id in ("00000000-0000-0000-0000-000000000000", str(uuid.uuid1()), _CLIENT_B):
+            with self.subTest(other_id=other_id):
+                headers = {"X-Client-Id": other_id}
+                self.assertEqual(self.client.get("/api/v1/reports", headers=headers).json()["total"], 0)
+                self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 404)
+                self.assertEqual(self.client.delete(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 404)
+
+        self.assertEqual(
+            self.client.get(f"/api/v1/reports/{saved_id}", headers={"X-Client-Id": _CLIENT_A}).status_code,
+            200,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
