@@ -58,6 +58,9 @@ class TestPhase1BDatabaseRedaction(unittest.TestCase):
     """A. Database redaction reuses hardened Phase 1A pipeline across all persisted text fields."""
 
     def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
         self.repo = InMemoryReportRepository()
         report_service.set_report_repository(self.repo)
         self.client = TestClient(app)
@@ -193,6 +196,9 @@ class TestPhase1BScreenshotFilenamePrivacy(unittest.TestCase):
         cls.client = TestClient(app)
 
     def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
         self.repo = InMemoryReportRepository()
         report_service.set_report_repository(self.repo)
 
@@ -265,6 +271,9 @@ class TestPhase1BRetentionAndBulkDelete(unittest.TestCase):
     """C & D. Configurable retention (default disabled) and client-scoped bulk deletion."""
 
     def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
         self.repo = InMemoryReportRepository()
         report_service.set_report_repository(self.repo)
         self.client = TestClient(app)
@@ -382,6 +391,9 @@ class TestPhase1BSecurityHeadersAndLogging(unittest.TestCase):
         cls.client = TestClient(app, raise_server_exceptions=False)
 
     def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
         self.repo = InMemoryReportRepository()
         report_service.set_report_repository(self.repo)
 

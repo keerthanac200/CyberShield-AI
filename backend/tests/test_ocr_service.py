@@ -351,6 +351,11 @@ class TestScreenshotEndpointIntegration(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.client = TestClient(app)
 
+    def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
+
     def test_scam_screenshot_with_rule_based_fallback(self) -> None:
         png_bytes = _make_image_bytes("PNG")
         scam_text = "URGENT: Your bank account is blocked. Share your OTP immediately!"

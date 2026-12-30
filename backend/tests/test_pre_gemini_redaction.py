@@ -475,6 +475,11 @@ class TestScreenshotOcrPreGeminiProtection(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.client = TestClient(app)
 
+    def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
+
     def test_screenshot_ocr_text_is_redacted_before_gemini(self) -> None:
         captured_prompt = ""
         ocr_text = (

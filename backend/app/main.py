@@ -18,6 +18,7 @@ from app.services.ocr_service import (
     warmup_ocr_reader,
 )
 from app.services.report_service import init_report_storage, is_database_configured
+from app.utils.rate_limit import check_request_rate_limit
 from app.utils.security import get_allowed_origins
 
 load_dotenv()
@@ -57,8 +58,18 @@ def _is_sensitive_no_store_path(path: str) -> bool:
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    """Apply baseline security headers and no-store caching on sensitive API routes."""
-    response = await call_next(request)
+    """Apply per-process rate limiting, baseline security headers, and no-store caching."""
+    decision = check_request_rate_limit(request)
+    if decision is not None and not decision.allowed:
+        response = JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={
+                "detail": "Too many requests. Please wait before trying again.",
+            },
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+    else:
+        response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")

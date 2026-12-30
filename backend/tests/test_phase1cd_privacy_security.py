@@ -57,6 +57,9 @@ class TestPhase1CDPrivacyAndSecurity(unittest.IsolatedAsyncioTestCase):
     """Comprehensive Phase 1C/1D regression suite (strictly isolated, zero live calls)."""
 
     def setUp(self) -> None:
+        from app.utils.rate_limit import reset_rate_limiter
+
+        reset_rate_limiter()
         clear_url_cache()
         self.repo = InMemoryReportRepository()
         report_service.set_report_repository(self.repo)
