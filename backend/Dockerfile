@@ -41,9 +41,10 @@ RUN set -eux; \
         /usr/local/lib/python3.14/site-packages/_distutils_hack \
         /usr/local/lib/python3.14/site-packages/distutils-precedence.pth \
         /usr/local/lib/python3.14/site-packages/pkg_resources; \
-    remaining="$(find /usr/local/lib/python3.14 -maxdepth 4 \( -iname 'setuptools*' -o -iname 'pkg_resources*' \))"; \
-    test -z "$remaining" || { echo "Unexpected remaining setuptools artifacts: $remaining" >&2; exit 1; }; \
-    python -c "import importlib.util; assert importlib.util.find_spec('setuptools') is None, 'setuptools still importable'; assert importlib.util.find_spec('pkg_resources') is None, 'pkg_resources still importable'; import pip, fastapi, uvicorn, pydantic, httpx, psycopg, PIL.Image, cv2, numpy, onnxruntime, rapidocr; print('setuptools removed; pip and runtime imports ok')"
+    remaining="$(find /usr/local/lib/python3.14 -maxdepth 4 -not -path '*/pip/_vendor/*' \( -iname 'setuptools*' -o -iname 'pkg_resources*' \))"; \
+    test -z "$remaining" || { echo "Unexpected remaining standalone setuptools artifacts: $remaining" >&2; exit 1; }; \
+    pip --version; \
+    python -c "import importlib.util; assert importlib.util.find_spec('setuptools') is None, 'setuptools still importable'; assert importlib.util.find_spec('pkg_resources') is None, 'pkg_resources still importable'; import fastapi, uvicorn, pydantic, httpx, psycopg, PIL.Image, cv2, numpy, onnxruntime, rapidocr; print('setuptools removed; pip and runtime imports ok')"
 
 COPY --chown=appuser:appuser app ./app
 
