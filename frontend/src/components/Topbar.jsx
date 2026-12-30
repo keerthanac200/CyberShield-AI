@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Menu, Search, X } from 'lucide-react';
+import { Bell, Menu } from 'lucide-react';
 import DemoBadge from './DemoBadge.jsx';
 import BackendStatusBadge from './BackendStatusBadge.jsx';
 import { useLocalSettings } from '../hooks/useLocalSettings.js';
@@ -15,8 +15,6 @@ function getInitials(name) {
 export default function Topbar({
   title,
   subtitle,
-  searchQuery,
-  onSearchChange,
   onOpenSidebar,
 }) {
   const [showNotifications, setShowNotifications] = useState(false);
@@ -68,33 +66,8 @@ export default function Topbar({
           </div>
         </div>
 
-        {/* Right: search, backend status, notifications, profile */}
+        {/* Right: backend status, notifications, profile */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          <div className="relative hidden md:block">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search..."
-              aria-label="Search records"
-              className="cs-input h-9 w-52 pl-8 pr-7 text-[13px] xl:w-60"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#1E2430]"
-                aria-label="Clear search"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
           <BackendStatusBadge className="hidden lg:inline-flex" showRetry />
 
           {/* Notification bell popover */}
@@ -158,34 +131,6 @@ export default function Topbar({
               </p>
             </div>
           </Link>
-        </div>
-      </div>
-
-      {/* Mobile search bar */}
-      <div className="border-t border-[#EDF0F5] bg-[#F8F9FB] px-4 py-2 md:hidden">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search..."
-            aria-label="Search records"
-            className="cs-input h-9 w-full pl-8 pr-7 text-[13px]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#1E2430]"
-              aria-label="Clear search"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
         </div>
       </div>
     </header>
