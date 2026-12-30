@@ -516,6 +516,164 @@ class TestReportsApiAndIsolation(unittest.TestCase):
             200,
         )
 
+    def _save_raw_report(
+        self,
+        *,
+        client_scope: str,
+        analysis_type: AnalysisType,
+        risk_level: RiskLevel | None,
+        risk_score: int | None,
+        age_minutes: int = 0,
+    ) -> str:
+        from datetime import datetime, timedelta, timezone
+        from app.services.report_service import ReportRecord
+
+        rid = str(uuid.uuid4())
+        self.repo.save(
+            ReportRecord(
+                id=rid,
+                client_scope=client_scope,
+                analysis_type=analysis_type,
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=age_minutes),
+                risk_level=risk_level,
+                risk_score=risk_score,
+                url_action=None,
+                target_summary="synthetic",
+                explanation="e",
+                disclaimer="d",
+            )
+        )
+        return rid
+
+    def test_summary_average_risk_score_empty_and_all_null(self) -> None:
+        headers = {"X-Client-Id": _CLIENT_A}
+        empty = self.client.get("/api/v1/reports/summary", headers=headers)
+        self.assertEqual(empty.status_code, 200)
+        body = empty.json()
+        self.assertEqual(body["total_reports"], 0)
+        self.assertIsNone(body["average_risk_score"])
+        self.assertEqual(body["by_type"], {"message": 0, "screenshot": 0, "url": 0})
+        self.assertEqual(
+            body["by_risk_level"],
+            {"low": 0, "medium": 0, "high": 0, "critical": 0, "unclassified": 0},
+        )
+
+        # Only null-scored reports -> average_risk_score remains None.
+        self._save_raw_report(
+            client_scope=_CLIENT_A,
+            analysis_type=AnalysisType.SCREENSHOT,
+            risk_level=None,
+            risk_score=None,
+        )
+        only_null = self.client.get("/api/v1/reports/summary", headers=headers).json()
+        self.assertEqual(only_null["total_reports"], 1)
+        self.assertIsNone(only_null["average_risk_score"])
+        self.assertEqual(only_null["by_risk_level"]["unclassified"], 1)
+
+    def test_summary_average_risk_score_excludes_nulls_and_isolates_clients(self) -> None:
+        # Client A scores: 95, 95, 100, 0, None -> mean over 4 non-null = 290/4 = 72.5
+        self._save_raw_report(client_scope=_CLIENT_A, analysis_type=AnalysisType.MESSAGE, risk_level=RiskLevel.CRITICAL, risk_score=95)
+        self._save_raw_report(client_scope=_CLIENT_A, analysis_type=AnalysisType.SCREENSHOT, risk_level=RiskLevel.CRITICAL, risk_score=95)
+        self._save_raw_report(client_scope=_CLIENT_A, analysis_type=AnalysisType.URL, risk_level=RiskLevel.CRITICAL, risk_score=100)
+        self._save_raw_report(client_scope=_CLIENT_A, analysis_type=AnalysisType.URL, risk_level=RiskLevel.LOW, risk_score=0)
+        self._save_raw_report(client_scope=_CLIENT_A, analysis_type=AnalysisType.SCREENSHOT, risk_level=None, risk_score=None)
+        # Client B score must never affect Client A.
+        self._save_raw_report(client_scope=_CLIENT_B, analysis_type=AnalysisType.MESSAGE, risk_level=RiskLevel.LOW, risk_score=5)
+
+        summary_a = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        self.assertEqual(summary_a["total_reports"], 5)
+        self.assertEqual(summary_a["average_risk_score"], 72.5)
+        self.assertEqual(summary_a["by_type"], {"message": 1, "screenshot": 2, "url": 2})
+        self.assertEqual(summary_a["by_risk_level"]["critical"], 3)
+        self.assertEqual(summary_a["by_risk_level"]["low"], 1)
+        self.assertEqual(summary_a["by_risk_level"]["unclassified"], 1)
+
+        # Optional analysis_type filter applies consistently to average and counts.
+        url_only = self.client.get(
+            "/api/v1/reports/summary?analysis_type=url",
+            headers={"X-Client-Id": _CLIENT_A},
+        ).json()
+        self.assertEqual(url_only["total_reports"], 2)
+        self.assertEqual(url_only["average_risk_score"], 50.0)
+        self.assertEqual(url_only["by_type"], {"message": 0, "screenshot": 0, "url": 2})
+
+        summary_b = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_B}).json()
+        self.assertEqual(summary_b["total_reports"], 1)
+        self.assertEqual(summary_b["average_risk_score"], 5.0)
+
+    def test_summary_average_risk_score_covers_more_than_50_reports_and_rounds_to_one_decimal(self) -> None:
+        # 50 newest reports = 10, 10 older reports = 100 -> full mean = (500 + 1000)/60 = 25.0 (NOT 10.0).
+        for i in range(50):
+            self._save_raw_report(
+                client_scope=_CLIENT_A,
+                analysis_type=AnalysisType.MESSAGE,
+                risk_level=RiskLevel.LOW,
+                risk_score=10,
+                age_minutes=i,
+            )
+        for i in range(10):
+            self._save_raw_report(
+                client_scope=_CLIENT_A,
+                analysis_type=AnalysisType.MESSAGE,
+                risk_level=RiskLevel.CRITICAL,
+                risk_score=100,
+                age_minutes=100 + i,
+            )
+        summary = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        self.assertEqual(summary["total_reports"], 60)
+        self.assertEqual(summary["average_risk_score"], 25.0)
+
+        # Verify 1-decimal rounding: (10 + 20 + 40) / 3 = 23.333... -> 23.3
+        self.repo.delete_all_for_client(client_scope=_CLIENT_A)
+        for s in (10, 20, 40):
+            self._save_raw_report(
+                client_scope=_CLIENT_A,
+                analysis_type=AnalysisType.URL,
+                risk_level=RiskLevel.MEDIUM,
+                risk_score=s,
+            )
+        rounded = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        self.assertEqual(rounded["average_risk_score"], 23.3)
+
+    def test_postgres_get_summary_computes_scoped_average_and_handles_null(self) -> None:
+        from decimal import Decimal
+
+        pg = PostgresReportRepository("postgresql://u:p@db.example/test?sslmode=require")
+        pg._schema_ready = True
+
+        executed: list[tuple[str, tuple]] = []
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__.return_value = mock_cursor
+        mock_cursor.execute.side_effect = lambda sql, params=(): executed.append((sql, params))
+        mock_cursor.fetchall.side_effect = [
+            [("message", 2), ("url", 2)],
+            [("critical", 3), ("low", 1)],
+        ]
+        mock_cursor.fetchone.return_value = (Decimal("72.54"),)
+
+        mock_conn = MagicMock()
+        mock_conn.__enter__.return_value = mock_conn
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(pg, "_connect", return_value=mock_conn):
+            res = pg.get_summary(client_scope=_CLIENT_A, analysis_type=AnalysisType.URL)
+
+        self.assertEqual(res.total_reports, 4)
+        self.assertEqual(res.average_risk_score, 72.5)
+        avg_queries = [(sql, params) for sql, params in executed if "AVG(risk_score)" in sql]
+        self.assertEqual(len(avg_queries), 1)
+        self.assertIn("client_scope = %s", avg_queries[0][0])
+        self.assertIn("analysis_type = %s", avg_queries[0][0])
+        self.assertEqual(avg_queries[0][1], (_CLIENT_A, "url"))
+
+        # Empty / all-null AVG returns None cleanly.
+        mock_cursor.fetchall.side_effect = [[], []]
+        mock_cursor.fetchone.return_value = (None,)
+        with patch.object(pg, "_connect", return_value=mock_conn):
+            res_null = pg.get_summary(client_scope=_CLIENT_A, analysis_type=None)
+        self.assertEqual(res_null.total_reports, 0)
+        self.assertIsNone(res_null.average_risk_score)
+
 
 if __name__ == "__main__":
     unittest.main()

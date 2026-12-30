@@ -526,6 +526,12 @@ class ReportSummaryResponse(BaseModel):
     total_reports: int = Field(..., ge=0)
     by_type: dict[str, int]
     by_risk_level: dict[str, int]
+    average_risk_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Mean risk score (rounded to 1 decimal place) across all non-null matching reports, or null if none exist.",
+    )
 
 
 class ReportDeleteResponse(BaseModel):

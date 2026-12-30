@@ -507,6 +507,7 @@ class PostgresReportRepository:
 
         type_sql = f"SELECT analysis_type, COUNT(*) FROM analysis_reports WHERE {where_clause} GROUP BY analysis_type"
         risk_sql = f"SELECT risk_level, COUNT(*) FROM analysis_reports WHERE {where_clause} GROUP BY risk_level"
+        avg_sql = f"SELECT AVG(risk_score) FROM analysis_reports WHERE {where_clause}"
 
         with self._connect() as conn:
             with conn.cursor() as cur:
@@ -514,6 +515,8 @@ class PostgresReportRepository:
                 type_rows = cur.fetchall()
                 cur.execute(risk_sql, tuple(params))
                 risk_rows = cur.fetchall()
+                cur.execute(avg_sql, tuple(params))
+                avg_row = cur.fetchone()
 
         total = 0
         for t_val, count in type_rows:
@@ -522,12 +525,18 @@ class PostgresReportRepository:
         for r_val, count in risk_rows:
             key = r_val if r_val in by_risk else "unclassified"
             by_risk[key] = int(count)
+        average_risk_score = (
+            round(float(avg_row[0]), 1)
+            if avg_row and avg_row[0] is not None
+            else None
+        )
 
         return ReportSummaryResponse(
             success=True,
             total_reports=total,
             by_type=by_type,
             by_risk_level=by_risk,
+            average_risk_score=average_risk_score,
         )
 
 
@@ -619,15 +628,20 @@ class InMemoryReportRepository:
         by_type = {t.value: 0 for t in AnalysisType}
         by_risk = {r.value: 0 for r in RiskLevel}
         by_risk["unclassified"] = 0
+        scores: list[int] = []
         for rec in filtered:
             by_type[rec.analysis_type.value] += 1
             key = rec.risk_level.value if rec.risk_level is not None else "unclassified"
             by_risk[key] += 1
+            if rec.risk_score is not None:
+                scores.append(rec.risk_score)
+        average_risk_score = round(sum(scores) / len(scores), 1) if scores else None
         return ReportSummaryResponse(
             success=True,
             total_reports=len(filtered),
             by_type=by_type,
             by_risk_level=by_risk,
+            average_risk_score=average_risk_score,
         )
 
     def raw_records_for_test(self) -> list[ReportRecord]:
