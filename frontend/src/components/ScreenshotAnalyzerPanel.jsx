@@ -25,7 +25,10 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
+export default function ScreenshotAnalyzerPanel({
+  onSwitchToMessageAnalyzer,
+  onAnalysisComplete = null,
+}) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -142,6 +145,9 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
       });
       if (controller.signal.aborted) return;
       setResult(response);
+      if (typeof onAnalysisComplete === 'function') {
+        onAnalysisComplete(response);
+      }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setError(err?.message || 'Unable to analyze this screenshot right now.');

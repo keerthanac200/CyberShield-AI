@@ -14,7 +14,10 @@ const CHECK_POINTS = [
   'Plain-language risk score and practical recommended actions',
 ];
 
-export default function MessageAnalyzerPanel({ initialMessage = '' }) {
+export default function MessageAnalyzerPanel({
+  initialMessage = '',
+  onAnalysisComplete = null,
+}) {
   const [message, setMessage] = useState(initialMessage);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -66,6 +69,9 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
       const response = await analyzeMessage(message, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setResult(response);
+      if (typeof onAnalysisComplete === 'function') {
+        onAnalysisComplete(response);
+      }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setError(err?.message || 'Unable to analyze this message right now.');
