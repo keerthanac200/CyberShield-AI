@@ -4,6 +4,10 @@ import re
 from dataclasses import dataclass
 
 from app.models.schemas import AnalysisProvider, LanguageCode, RiskLevel, ScamAnalysisResult
+from app.services.college_scam_service import (
+    evaluate_college_scam_signals,
+    is_safety_warning_only,
+)
 from app.services.language_detector import (
     LanguageDetectionResult,
     detect_language,
@@ -279,6 +283,10 @@ def analyze_with_rules(
         if rule.weight == 5 and has_suspicious_link:
             continue
         if rule.pattern.search(normalized_text):
+            if rule.category in {CAT_OTP, CAT_CREDENTIALS, CAT_ADVANCE_PAYMENT} and is_safety_warning_only(
+                normalized_text, rule.category, pattern=rule.pattern
+            ):
+                continue
             matched_categories.add(rule.category)
             matched_indicators.append(rule.indicator)
             total_score += rule.weight
@@ -299,17 +307,37 @@ def analyze_with_rules(
                 recommendations.append(mrule.recommendation)
 
     # Escalate when a cashback/reward lure, shortened/suspicious link, and urgency/click-CTA combine.
+    combo_applied = False
     indicator_set = set(matched_indicators)
     if (
         _CASHBACK_INDICATOR in indicator_set
         and _SUSPICIOUS_LINK_INDICATOR in indicator_set
         and (_URGENCY_INDICATOR in indicator_set or _CLICK_CTA_INDICATOR in indicator_set)
     ):
+        combo_applied = True
         matched_indicators.append(_COMBO_INDICATOR)
         total_score += 15
         combo_rec = "Do not claim UPI cashback through shortened or external links; verify offers inside your official payment app."
         if combo_rec not in recommendations:
             recommendations.append(combo_rec)
+
+    # 3. Run English college-specific rules (v1), deduplicating against matched_categories
+    #    and sharing the single +15 combo bonus cap.
+    college = evaluate_college_scam_signals(
+        normalized_text,
+        existing_matched_categories=matched_categories,
+        existing_combo_applied=combo_applied,
+    )
+    college_info_set = set(college.informational_indicators)
+    if college.matched_tags or college.combo_bonus_applied:
+        matched_categories.update(college.matched_categories)
+        for ind in college.indicators:
+            if ind not in matched_indicators:
+                matched_indicators.append(ind)
+        total_score += college.score_delta
+        for rec in college.recommendations:
+            if rec not in recommendations:
+                recommendations.append(rec)
 
     score = max(_MIN_RISK_SCORE, min(_MAX_RISK_SCORE, total_score))
     risk_level = score_to_risk_level(score)
@@ -318,7 +346,7 @@ def analyze_with_rules(
     confirmed_threats: list[str] = []
     suspicious_characteristics: list[str] = []
     informational_observations: list[str] = []
-    strong_cats = matched_categories - {"generic_https_link", CAT_URGENCY}
+    strong_cats = matched_categories - {"generic_https_link", CAT_URGENCY, "impersonation", "off_platform_chat"}
     for ind in matched_indicators:
         if ind == "Contains a generic web link (not proof of a scam by itself)":
             informational_observations.append(ind)
@@ -326,6 +354,8 @@ def analyze_with_rules(
             informational_observations.append(
                 "Contains urgency or deadline language (not proof of a scam by itself)."
             )
+        elif ind in college_info_set and not strong_cats:
+            informational_observations.append(ind)
         else:
             suspicious_characteristics.append(ind)
 

@@ -76,6 +76,7 @@ _MULTI_PART_PUBLIC_SUFFIXES = frozenset(
         "nic.in",
         "bank.in",
         "ac.in",
+        "edu.in",
         "org.in",
         "net.in",
         "res.in",
@@ -121,6 +122,11 @@ _BRAND_OFFICIAL_DOMAINS: dict[str, tuple[str, ...]] = {
     "aadhaar": ("uidai.gov.in", "myaadhaar.uidai.gov.in"),
     "npci": ("npci.org.in",),
     "epfo": ("epfindia.gov.in",),
+    "aicte": ("aicte-india.org",),
+    "scholarships": ("scholarships.gov.in",),
+    "rbi": ("rbi.org.in",),
+    "nta": ("nta.ac.in",),
+    "ugc": ("ugc.gov.in",),
 }
 
 _HIGH_RISK_EXTENSIONS = (
@@ -168,6 +174,12 @@ _PHISHING_KEYWORDS = (
     "billing",
     "confirm-account",
     "update-account",
+    "examfee",
+    "hallticket",
+    "admitcard",
+    "recheck",
+    "feepay",
+    "scholarship",
 )
 _CREDENTIAL_KEYWORDS = frozenset(
     {

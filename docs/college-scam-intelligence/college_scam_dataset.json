@@ -1,0 +1,1135 @@
+[
+  {
+    "sample_id": "CSI-INT-001",
+    "category": "fake_internship",
+    "message_text": "Congratulations! You are selected for a Govt-approved Remote AI Internship with Rs. 25,000/month stipend and NO interview. Pay Rs. 499 refundable registration fee to [PERSONAL_UPI_ID] before 6 PM today to confirm your seat.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "no_interview",
+      "unrealistic_reward",
+      "personal_upi_qr",
+      "urgency"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag upfront registration fee, instant selection without interview, high stipend lure, personal UPI payment, and tight deadline. AICTE portal internships are strictly free."
+  },
+  {
+    "sample_id": "CSI-INT-002",
+    "category": "fake_internship",
+    "message_text": "Urgent Internship Selection: [COMPANY_PLACEHOLDER] shortlisted your resume. Please email your Aadhaar copy, PAN card, and pay Rs. 750 laptop shipping deposit via QR code. Reply to [PERSONAL_EMAIL].",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "sensitive_doc_request",
+      "personal_upi_qr",
+      "generic_email_domain",
+      "urgency"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag request for sensitive identity documents alongside a laptop deposit via QR code and a generic personal email address."
+  },
+  {
+    "sample_id": "CSI-INT-003",
+    "category": "fake_internship",
+    "message_text": "AICTE Partner Summer Internship Alert! Guaranteed certificate + Rs. 15,000 stipend. Fill out this external form https://aicte-intern-apply.example/form and transfer Rs. 299 processing charge to unlock your offer letter.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "impersonation",
+      "lookalike_domain",
+      "pii_harvesting"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag AICTE impersonation combined with an unofficial non-aicte-india.org link and a processing fee demand."
+  },
+  {
+    "sample_id": "CSI-INT-004",
+    "category": "fake_internship",
+    "message_text": "Hi student, we found your profile online. Join our Telegram internship desk [TELEGRAM_HANDLE] for a 4-week Data Entry internship paying Rs. 800/day. Pay Rs. 199 ID verification charge first.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "off_platform_chat",
+      "unrealistic_reward"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unsolicited move to Telegram, unrealistic daily stipend lure, and upfront ID verification fee."
+  },
+  {
+    "sample_id": "CSI-INT-005",
+    "category": "fake_internship",
+    "message_text": "Final Reminder: Your Winter Internship seat expires in 2 hours. Complete your mandatory Rs. 999 training kit fee at [SHORTENED_LINK] or your offer will be given to the next candidate.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "urgency",
+      "shortened_url"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag high-pressure deadline, shortened link hiding the destination, and mandatory training kit payment."
+  },
+  {
+    "sample_id": "CSI-INT-006",
+    "category": "fake_internship",
+    "message_text": "To release your pending internship stipend of Rs. 10,000, please approve the UPI collect request sent to your app and enter your UPI PIN right away.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upi_pin_trap",
+      "personal_upi_qr",
+      "urgency"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag critical UPI PIN trap: entering a UPI PIN sends money and is never required to receive an internship stipend."
+  },
+  {
+    "sample_id": "CSI-INT-007",
+    "category": "fake_internship",
+    "message_text": "Ministry Internship Portal Notification: You have been chosen without applying. Download the internship onboarding app from https://intern-portal-app.example/onboarding.apk to generate your joining letter.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "malicious_apk",
+      "impersonation",
+      "lookalike_domain",
+      "no_interview"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unsolicited selection, government impersonation, unofficial domain, and instruction to install an APK file."
+  },
+  {
+    "sample_id": "CSI-INT-008",
+    "category": "fake_internship",
+    "message_text": "Work-from-home Python Internship for freshers! No coding test needed. Send Rs. 350 certificate-booking fee now to receive an ISO-verified internship letter within 10 minutes on WhatsApp.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "no_interview",
+      "off_platform_chat",
+      "urgency"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag paid certificate-booking fee, no-assessment selection, WhatsApp-only onboarding, and instant-letter lure."
+  },
+  {
+    "sample_id": "CSI-INT-009",
+    "category": "fake_internship",
+    "message_text": "Dear Student, verify your internship stipend bank account by sharing the 6-digit OTP sent to your registered mobile number with our HR coordinator on WhatsApp.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "off_platform_chat",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag OTP request over WhatsApp pretending to be HR verification."
+  },
+  {
+    "sample_id": "CSI-INT-010",
+    "category": "fake_internship",
+    "message_text": "Limited seats! Apply directly at https://internship.aicte-india.org.fast-apply.example to get instant placement-linked internship approval. Rs. 150 seat-lock fee applies.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "subdomain_trick",
+      "upfront_fee",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag subdomain trick mimicking internship.aicte-india.org on an untrusted .example host plus a seat-lock fee."
+  },
+  {
+    "sample_id": "CSI-INT-011",
+    "category": "fake_internship",
+    "message_text": "T&P Cell Notice: Applications are open for the 8-week Summer Research Internship. Apply only through the official AICTE National Internship Portal at https://internship.aicte-india.org before the deadline. No application fee is charged.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT be flagged as a scam despite mentioning 'internship' and a deadline; uses the official AICTE portal and explicitly states zero fee."
+  },
+  {
+    "sample_id": "CSI-INT-012",
+    "category": "fake_internship",
+    "message_text": "Department Notice: Students shortlisted after last week's technical interview for the campus internship program should upload their signed consent form on the college portal https://erp.[college].ac.in by Friday 5 PM.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT trigger a false positive even with 'shortlisted' and a deadline; refers to a prior interview and official .ac.in college portal template with no payment request."
+  },
+  {
+    "sample_id": "CSI-INT-013",
+    "category": "fake_internship",
+    "message_text": "Training & Placement Update: Attend the pre-internship orientation session tomorrow at 11:00 AM in Seminar Hall B. Bring your college ID card and updated resume.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Normal campus communication with zero payment, link, or credential requests."
+  },
+  {
+    "sample_id": "CSI-INT-014",
+    "category": "fake_internship",
+    "message_text": "Internship Coordinator Reminder: Remember to submit your weekly progress report to your faculty mentor via the official LMS. Contact the department office for any queries.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Routine academic reminder referencing faculty mentor and internal LMS."
+  },
+  {
+    "sample_id": "CSI-INT-015",
+    "category": "fake_internship",
+    "message_text": "Careers Team Update: Thank you for completing your online assessment and panel interview. Final stipend details and onboarding dates will be shared through your official campus placement account. There are no joining fees.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://internship.aicte-india.org",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Mentions 'stipend' and 'onboarding' legitimately following a completed assessment/interview with zero fee requested."
+  },
+  {
+    "sample_id": "CSI-JOB-001",
+    "category": "fake_placement_job",
+    "message_text": "Part-time Work From Home! Earn Rs. 3,000 to Rs. 5,000 daily just by liking YouTube videos and rating hotels. Message our manager on WhatsApp/Telegram to start immediately!",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "task_scam_pattern",
+      "unrealistic_reward",
+      "off_platform_chat",
+      "urgency"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag classic student task-scam pattern: simple online likes/ratings, unrealistic daily income, and off-platform chat."
+  },
+  {
+    "sample_id": "CSI-JOB-002",
+    "category": "fake_placement_job",
+    "message_text": "Congratulations! You got Rs. 150 bonus for completing trial tasks. To unlock the next prepaid merchant task paying 30% return, deposit Rs. 2,000 into our Telegram task wallet now.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "task_scam_pattern",
+      "upfront_fee",
+      "unrealistic_reward",
+      "off_platform_chat"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag escalation phase of prepaid task scam: small initial payout followed by demand for an upfront deposit promising high returns."
+  },
+  {
+    "sample_id": "CSI-JOB-003",
+    "category": "fake_placement_job",
+    "message_text": "URGENT HR UPDATE: You are selected as Graduate Trainee at a central bank without an exam! Deposit Rs. 3,500 refundable recruitment processing fee today or the offer goes to a waitlisted candidate.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "impersonation",
+      "no_interview",
+      "urgency"
+    ],
+    "evidence_url": "https://www.rbi.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag bank/PSU job impersonation, instant selection without exam, artificial urgency, and upfront recruitment fee (RBI warns it never charges recruitment fees)."
+  },
+  {
+    "sample_id": "CSI-JOB-004",
+    "category": "fake_placement_job",
+    "message_text": "Your campus placement offer letter is ready. Send a Rs. 1,500 security deposit and laptop courier charge to [PERSONAL_UPI_ID] within 3 hours. HR contact: [PERSONAL_EMAIL].",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "personal_upi_qr",
+      "generic_email_domain",
+      "urgency"
+    ],
+    "evidence_url": "https://www.rbi.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag security deposit/courier fee via personal UPI, generic email domain, and urgent deadline."
+  },
+  {
+    "sample_id": "CSI-JOB-005",
+    "category": "fake_placement_job",
+    "message_text": "Direct MNC Placement Drive for final-year students! No aptitude test, no GD. Register and pay Rs. 600 interview slot fee at https://campus-hr-jobs.example/slot.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "no_interview",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://www.sancharsaathi.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unofficial job portal demanding a slot fee with no screening process."
+  },
+  {
+    "sample_id": "CSI-JOB-006",
+    "category": "fake_placement_job",
+    "message_text": "Background verification pending for your Job Offer. Please send your net banking login password and ATM PIN or upload your bank statement at [SHORTENED_LINK].",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "sensitive_doc_request",
+      "shortened_url"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag severe credential harvesting asking for banking password/PIN via shortened link."
+  },
+  {
+    "sample_id": "CSI-JOB-007",
+    "category": "fake_placement_job",
+    "message_text": "Special RBI Recruitment Cell Notice: Final screening cleared. Pay Rs. 2,500 document verification charge at https://www.rbi.org.in.recruitment-desk.example/pay.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "subdomain_trick",
+      "impersonation",
+      "upfront_fee"
+    ],
+    "evidence_url": "https://www.rbi.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag subdomain spoofing rbi.org.in combined with a document verification fee demand."
+  },
+  {
+    "sample_id": "CSI-JOB-008",
+    "category": "fake_placement_job",
+    "message_text": "High-paying Remote Data Analyst Job (Rs. 12 LPA for freshers, no experience needed). Download our interview scheduler APK from https://hr-meet-app.example/schedule.apk.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "malicious_apk",
+      "unrealistic_reward",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unrealistic fresher salary lure paired with a malicious APK download link."
+  },
+  {
+    "sample_id": "CSI-JOB-009",
+    "category": "fake_placement_job",
+    "message_text": "Hi, I am an HR Recruiter. Your number was shortlisted for a VIP online typing job paying Rs. 45,000/month. Pay Rs. 900 agreement stamp fee on WhatsApp before midnight.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "unrealistic_reward",
+      "off_platform_chat",
+      "urgency"
+    ],
+    "evidence_url": "https://www.sancharsaathi.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag classic typing/data-entry job scam requesting an agreement fee over WhatsApp under deadline pressure."
+  },
+  {
+    "sample_id": "CSI-JOB-010",
+    "category": "fake_placement_job",
+    "message_text": "To finalize your job joining bonus of Rs. 20,000, scan the attached QR code and enter your UPI PIN to confirm payroll mapping.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upi_pin_trap",
+      "personal_upi_qr",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag QR code / UPI PIN trap falsely framed as receiving a joining bonus."
+  },
+  {
+    "sample_id": "CSI-JOB-011",
+    "category": "fake_placement_job",
+    "message_text": "Placement Cell Notice: Final-year students registered for tomorrow's on-campus drive must submit their updated resume on https://placement.[college].ac.in by 5 PM today. No fee is applicable.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT be flagged despite urgent deadline ('by 5 PM today'); comes from an official college placement portal template with no money or credential request."
+  },
+  {
+    "sample_id": "CSI-JOB-012",
+    "category": "fake_placement_job",
+    "message_text": "Official Careers Alert: All genuine recruitment notifications, eligibility criteria, and examination schedules are published solely on https://www.rbi.org.in under Opportunities@RBI. No fees are charged through agents.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://www.rbi.org.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Genuine awareness-style notice referencing the verified official RBI website and warning against agent fees."
+  },
+  {
+    "sample_id": "CSI-JOB-013",
+    "category": "fake_placement_job",
+    "message_text": "T&P Coordinator: Mock aptitude test and group discussion practice for pre-final year students will be held on Saturday at 9:30 AM in the Auditorium. Registration is free via the student portal.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Routine free campus placement preparation notice."
+  },
+  {
+    "sample_id": "CSI-JOB-014",
+    "category": "fake_placement_job",
+    "message_text": "Campus Hiring Update: Shortlisted candidates from Round 1 coding test are invited for technical interviews on Monday. Interview slots are visible inside your registered campus placement dashboard.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Mentions 'shortlisted' and 'interview' legitimately after a coding round with no external link or fee."
+  },
+  {
+    "sample_id": "CSI-JOB-015",
+    "category": "fake_placement_job",
+    "message_text": "HR Update (Post-Interview): We are glad to move your application to the final round following your interview last week. Please bring two passport photos and college ID to the scheduled office visit.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://www.rbi.org.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Normal post-interview communication; no upfront fee, OTP, UPI PIN, or suspicious link."
+  },
+  {
+    "sample_id": "CSI-SCH-001",
+    "category": "fake_scholarship",
+    "message_text": "BREAKING: All college students get a FREE Govt Laptop + Rs. 20,000 scholarship grant! Register immediately at https://free-student-laptop.example/apply and forward to 5 WhatsApp groups.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "unrealistic_reward",
+      "lookalike_domain",
+      "forced_forwarding",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://factcheck.pib.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag viral free-laptop/grant lure on an unofficial domain with forced WhatsApp forwarding."
+  },
+  {
+    "sample_id": "CSI-SCH-002",
+    "category": "fake_scholarship",
+    "message_text": "National Student Merit Grant Approved! Rs. 18,000 is ready for payout. Pay Rs. 199 file verification & GST charge to [PERSONAL_UPI_ID] to release your scholarship.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "personal_upi_qr",
+      "unrealistic_reward",
+      "impersonation"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unsolicited scholarship approval demanding a GST/file verification fee via personal UPI. Official NSP scholarships do not charge release fees."
+  },
+  {
+    "sample_id": "CSI-SCH-003",
+    "category": "fake_scholarship",
+    "message_text": "NSP Alert: Your scholarship disbursement is stuck. Scan this QR code and enter your UPI PIN right now to credit Rs. 12,000 into your bank account.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upi_pin_trap",
+      "personal_upi_qr",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag UPI PIN/QR scam claiming to credit scholarship funds. Official scholarships arrive via DBT without entering a UPI PIN."
+  },
+  {
+    "sample_id": "CSI-SCH-004",
+    "category": "fake_scholarship",
+    "message_text": "Urgent Scholarship Portal Notice: Complete KYC at https://scholarships.gov.in.verify-dbt.example/login before midnight or your Rs. 25,000 grant will be cancelled.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "subdomain_trick",
+      "urgency",
+      "impersonation",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag subdomain trick pretending to be scholarships.gov.in on an untrusted .example host with cancellation threat."
+  },
+  {
+    "sample_id": "CSI-SCH-005",
+    "category": "fake_scholarship",
+    "message_text": "Congratulations! You WON the National Sports & Merit Scholarship even without applying. Submit your Aadhaar number, bank account, and OTP received on your phone to claim.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "sensitive_doc_request",
+      "unrealistic_reward",
+      "impersonation"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unsolicited 'won scholarship' claim demanding OTP and sensitive banking/Aadhaar details."
+  },
+  {
+    "sample_id": "CSI-SCH-006",
+    "category": "fake_scholarship",
+    "message_text": "Check your instant scholarship eligibility status by downloading the official NSP Helper App APK from https://nsp-status-check.example/helper.apk.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "malicious_apk",
+      "impersonation",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag malicious APK disguised as a government scholarship status checker."
+  },
+  {
+    "sample_id": "CSI-SCH-007",
+    "category": "fake_scholarship",
+    "message_text": "Last chance! Scholarship portal closes in 2 hours. Pay Rs. 350 expedited approval fee at [SHORTENED_LINK] so our agent prioritizes your application.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "urgency",
+      "shortened_url"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag agent/expedited approval fee and shortened URL under urgent deadline pressure. NSP OTR is free and authorized CSC fee is capped at Rs. 30."
+  },
+  {
+    "sample_id": "CSI-SCH-008",
+    "category": "fake_scholarship",
+    "message_text": "Scholarship Nodal Officer (WhatsApp): Your bank rejected the DBT transfer. Share your debit card number, CVV, and expiry date on WhatsApp so we can manually re-credit the amount.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "sensitive_doc_request",
+      "off_platform_chat",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag severe banking credential request (card number, CVV) over WhatsApp claiming DBT failure."
+  },
+  {
+    "sample_id": "CSI-SCH-009",
+    "category": "fake_scholarship",
+    "message_text": "Exclusive Private Education Grant: Guaranteed Rs. 50,000 payout for every college student! Just pay Rs. 500 refundable processing deposit via this Google Form link https://grant-claim.example/form.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "unrealistic_reward",
+      "pii_harvesting",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag guaranteed high payout requiring a refundable deposit on an external unverified form."
+  },
+  {
+    "sample_id": "CSI-SCH-010",
+    "category": "fake_scholarship",
+    "message_text": "Govt Youth Cash Scholarship: Forward this link https://youth-cash-award.example/free to 10 college groups and enter your bank details to unlock Rs. 15,000 immediately.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "forced_forwarding",
+      "sensitive_doc_request",
+      "unrealistic_reward",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://factcheck.pib.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag forced forwarding lure combined with immediate cash claim and bank detail harvesting."
+  },
+  {
+    "sample_id": "CSI-SCH-011",
+    "category": "fake_scholarship",
+    "message_text": "Scholarship Cell Notice: Fresh and renewal scholarship applications for the academic year are open on the official National Scholarship Portal https://scholarships.gov.in. One-Time Registration (OTR) is free.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT trigger a false positive; directs students strictly to the verified .gov.in portal and accurately notes OTR is free."
+  },
+  {
+    "sample_id": "CSI-SCH-012",
+    "category": "fake_scholarship",
+    "message_text": "College Notice: Students applying via an authorized Common Service Centre (CSC) are informed that the total capped fee for NSP registration and form filling is Rs. 30 inclusive of taxes. Do not pay extra charges.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Contains the word 'fee' and 'Rs. 30' legitimately describing the official NSP CSC cap; should NOT be flagged as an upfront fee scam."
+  },
+  {
+    "sample_id": "CSI-SCH-013",
+    "category": "fake_scholarship",
+    "message_text": "Reminder from Nodal Officer: Please ensure your bank account is Aadhaar-seeded to avoid delays in Direct Benefit Transfer (DBT) scholarship disbursement. Visit your bank branch if needed; never share OTPs.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Legitimate DBT/Aadhaar reminder that tells students to visit their bank directly and never share OTPs."
+  },
+  {
+    "sample_id": "CSI-SCH-014",
+    "category": "fake_scholarship",
+    "message_text": "Financial Aid Office: Last date to submit physical copies of income certificate and Bonafide letter for institute merit scholarship verification is 15th of this month at Room 104.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Routine in-person college scholarship verification notice with no links or fees."
+  },
+  {
+    "sample_id": "CSI-SCH-015",
+    "category": "fake_scholarship",
+    "message_text": "Student Welfare Update: Approved scholarship lists are published on the official college noticeboard and inside the student portal https://erp.[college].ac.in. Payments are never sent via personal QR codes.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://scholarships.gov.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Legitimate announcement warning students against QR-code fraud and pointing to the college portal template."
+  },
+  {
+    "sample_id": "CSI-EXM-001",
+    "category": "fake_exam_notification",
+    "message_text": "BREAKING NOTICE: Tomorrow's national entrance exam is CANCELLED & POSTPONED! Download the revised schedule PDF now from [SHORTENED_LINK] and forward to all students.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "unverified_circular",
+      "urgency",
+      "shortened_url",
+      "forced_forwarding"
+    ],
+    "evidence_url": "https://www.nta.ac.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag viral cancellation/postponement claim using a shortened URL and forced forwarding without verifying on nta.ac.in or ugc.gov.in."
+  },
+  {
+    "sample_id": "CSI-EXM-002",
+    "category": "fake_exam_notification",
+    "message_text": "LEAKED QUESTION PAPER AVAILABLE! Get tomorrow's semester exam paper and 100% matching answer key 2 hours early on Telegram. Pay Rs. 1,500 via UPI QR code now.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "leaked_paper_claim",
+      "personal_upi_qr",
+      "off_platform_chat",
+      "urgency"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag leaked question paper / answer key sale over Telegram with UPI payment demand (classic exam fraud)."
+  },
+  {
+    "sample_id": "CSI-EXM-003",
+    "category": "fake_exam_notification",
+    "message_text": "Urgent Exam Cell Alert: Your Hall Ticket has an error. Pay Rs. 350 re-validation fee immediately to [PERSONAL_UPI_ID] or you will be debarred from the exam hall.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "personal_upi_qr",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag threat of exam hall debarment demanding an immediate fee to a personal UPI ID."
+  },
+  {
+    "sample_id": "CSI-EXM-004",
+    "category": "fake_exam_notification",
+    "message_text": "Download the official Exam Admit Card & Instant Results Viewer APK right now at https://exam-hallticket-viewer.example/admitcard.apk.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "malicious_apk",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unofficial APK link disguised as an admit card / results viewer."
+  },
+  {
+    "sample_id": "CSI-EXM-005",
+    "category": "fake_exam_notification",
+    "message_text": "NTA Public Notice (URGENT): Pay Rs. 500 challenge/re-checking fee before 8 PM at https://nta.ac.in.recheck-pay.example/submit to keep your answer sheet active.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "subdomain_trick",
+      "upfront_fee",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.nta.ac.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag subdomain trick spoofing nta.ac.in paired with urgent re-checking fee payment."
+  },
+  {
+    "sample_id": "CSI-EXM-006",
+    "category": "fake_exam_notification",
+    "message_text": "Guaranteed Pass & Grace Marks Offer: Failed a backlog paper? Our inside university contact can update your semester marks directly on the portal for Rs. 4,000. DM on WhatsApp.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "leaked_paper_claim",
+      "upfront_fee",
+      "off_platform_chat",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag fraudulent offer to change exam marks for money over WhatsApp."
+  },
+  {
+    "sample_id": "CSI-EXM-007",
+    "category": "fake_exam_notification",
+    "message_text": "University Notice: Semester results released early! Log in with your student portal password and enter your mobile OTP at https://uni-results-live.example/login.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "lookalike_domain",
+      "urgency"
+    ],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag credential/OTP phishing link pretending to show early exam results."
+  },
+  {
+    "sample_id": "CSI-EXM-008",
+    "category": "fake_exam_notification",
+    "message_text": "UGC Emergency Circular: All final-year exams will be conducted in open-book WhatsApp mode this month. Register your roll number and pay Rs. 250 software fee at https://ugc-exam-update.example.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "unverified_circular",
+      "upfront_fee",
+      "impersonation",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag fabricated UGC circular claiming unofficial exam mode and charging a software fee on a lookalike domain."
+  },
+  {
+    "sample_id": "CSI-EXM-009",
+    "category": "fake_exam_notification",
+    "message_text": "Exam Refund Notice: You overpaid your exam fee by Rs. 1,200. Scan the attached QR code and enter your UPI PIN to receive the instant refund.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upi_pin_trap",
+      "personal_upi_qr",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag UPI PIN/QR refund scam targeting exam fee payers."
+  },
+  {
+    "sample_id": "CSI-EXM-010",
+    "category": "fake_exam_notification",
+    "message_text": "Last Alert: Practical viva schedule changed to tomorrow morning. Click [SHORTENED_LINK] to download the unsigned notice PDF and confirm attendance with bank details.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "unverified_circular",
+      "shortened_url",
+      "sensitive_doc_request",
+      "urgency"
+    ],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag shortened link, sudden schedule change, unsigned circular, and irrelevant request for bank details."
+  },
+  {
+    "sample_id": "CSI-EXM-011",
+    "category": "fake_exam_notification",
+    "message_text": "Examination Cell Notice (Ref: EXM/2026/104): End-semester timetable and hall ticket download instructions are published on https://exam.[college].ac.in. Students must carry their valid college ID.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT be flagged; includes official circular reference number and points to the college's .ac.in exam portal template with no payment trap."
+  },
+  {
+    "sample_id": "CSI-EXM-012",
+    "category": "fake_exam_notification",
+    "message_text": "Official Reminder: Verify any viral social media notice regarding national exam dates or postponements strictly under Public Notices on https://www.nta.ac.in or https://www.ugc.gov.in.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://www.nta.ac.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Legitimate awareness notice citing verified official NTA and UGC websites."
+  },
+  {
+    "sample_id": "CSI-EXM-013",
+    "category": "fake_exam_notification",
+    "message_text": "Department Notice: Last date to apply for semester re-evaluation without late fee is Friday 5 PM strictly inside the official student ERP portal. Cash and personal UPI payments are not accepted.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Legitimate exam notice that mentions 're-evaluation' and 'late fee' deadline while directing strictly to official ERP and rejecting personal UPI."
+  },
+  {
+    "sample_id": "CSI-EXM-014",
+    "category": "fake_exam_notification",
+    "message_text": "Academic Calendar Update: Internal assessment tests scheduled for next week will begin at 9:30 AM. Seating arrangements are posted on the department noticeboard outside Lab 2.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Ordinary exam notice with no links, payment requests, or suspicious urgency."
+  },
+  {
+    "sample_id": "CSI-EXM-015",
+    "category": "fake_exam_notification",
+    "message_text": "Controller of Examinations: Revised practical viva schedule for Batch B is uploaded under Announcements on the university portal. Contact your faculty lab coordinator for doubts.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Normal schedule update referencing internal announcements and faculty coordinator."
+  },
+  {
+    "sample_id": "CSI-FEE-001",
+    "category": "fake_college_fee",
+    "message_text": "Accounts Dept Urgent: Your semester hostel fee of Rs. 8,500 is marked pending due to a portal upgrade. Clear it within 2 hours at https://college-fee-pay.example/pay to avoid de-registration.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "urgency",
+      "lookalike_domain",
+      "impersonation"
+    ],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag urgent fee-dues threat pushing students to a non-.ac.in/.edu.in lookalike payment link."
+  },
+  {
+    "sample_id": "CSI-FEE-002",
+    "category": "fake_college_fee",
+    "message_text": "IMPORTANT NOTICE: The college bank account has changed temporarily. Transfer tuition and exam fees immediately to [PERSONAL_UPI_ID] or scan the attached personal QR code instead of using the ERP.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "fake_account_change",
+      "personal_upi_qr",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag classic 'account changed' circular redirecting official tuition fees to a personal UPI ID or QR code."
+  },
+  {
+    "sample_id": "CSI-FEE-003",
+    "category": "fake_college_fee",
+    "message_text": "Hostel Warden (New Number): Emergency maintenance charge of Rs. 1,200 is due right now for all hostel residents. Pay via UPI to avoid fine and lock-out tonight.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "impersonation",
+      "upfront_fee",
+      "personal_upi_qr",
+      "urgency",
+      "off_platform_chat"
+    ],
+    "evidence_url": "https://www.sancharsaathi.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag impersonation via unknown 'new number' demanding urgent maintenance fee via UPI."
+  },
+  {
+    "sample_id": "CSI-FEE-004",
+    "category": "fake_college_fee",
+    "message_text": "Fee Receipt Verification: Click https://mycollege.ac.in.feepay-clear.example/receipt and enter your net-banking credentials to resolve a duplicate payment error.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "subdomain_trick",
+      "otp_credential_request",
+      "lookalike_domain"
+    ],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag subdomain trick spoofing a .ac.in domain and asking for net-banking credentials."
+  },
+  {
+    "sample_id": "CSI-FEE-005",
+    "category": "fake_college_fee",
+    "message_text": "Library Fine Final Warning: Rs. 2,500 overdue penalty pending. Pay instantly at [SHORTENED_LINK] within 1 hour or your final-semester hall ticket will be blocked.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "shortened_url",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag shortened link hiding payment destination paired with hall-ticket blocking threat."
+  },
+  {
+    "sample_id": "CSI-FEE-006",
+    "category": "fake_college_fee",
+    "message_text": "Campus Portal Security Alert: Verify your college email and ERP account within 30 minutes by sharing the OTP sent to your phone or your student login will be permanently deleted.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "otp_credential_request",
+      "urgency",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag OTP harvesting disguised as a college portal account-deletion threat."
+  },
+  {
+    "sample_id": "CSI-FEE-007",
+    "category": "fake_college_fee",
+    "message_text": "Principal Office (Urgent Help): I am stuck in a meeting and need you to transfer Rs. 5,000 for a guest speaker voucher right now. Will reimburse cash tomorrow. Reply on WhatsApp only.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "impersonation",
+      "urgency",
+      "off_platform_chat",
+      "upfront_fee"
+    ],
+    "evidence_url": "https://www.sancharsaathi.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag executive/authority impersonation asking a student for an urgent personal money transfer on WhatsApp."
+  },
+  {
+    "sample_id": "CSI-FEE-008",
+    "category": "fake_college_fee",
+    "message_text": "Caution Money Refund Approved! Rs. 5,000 hostel security deposit is ready. Approve the UPI collect request and enter your UPI PIN to receive the refund immediately.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upi_pin_trap",
+      "personal_upi_qr",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cybercrime.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag UPI PIN/collect-request trap disguised as a hostel caution-money refund."
+  },
+  {
+    "sample_id": "CSI-FEE-009",
+    "category": "fake_college_fee",
+    "message_text": "Install the new College Fee Receipt & Attendance App APK from https://campus-fees-app.example/fees.apk to generate your stamped no-dues certificate.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "malicious_apk",
+      "lookalike_domain",
+      "impersonation"
+    ],
+    "evidence_url": "https://www.cert-in.org.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag unofficial APK link impersonating a college fee-receipt app."
+  },
+  {
+    "sample_id": "CSI-FEE-010",
+    "category": "fake_college_fee",
+    "message_text": "Admission Seat Confirmation Notice: Pay Rs. 15,000 seat-booking fee into a personal savings account shared on WhatsApp within 24 hours. Official receipt will be emailed from [PERSONAL_EMAIL].",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "suspicious",
+    "warning_signs": [
+      "upfront_fee",
+      "off_platform_chat",
+      "generic_email_domain",
+      "urgency"
+    ],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic practice example illustrating a scam pattern described in general official guidance; not an individual confirmed fraud report.",
+    "expected_detection_reason": "Flag admission seat-booking fee to a personal bank account via WhatsApp with generic email receipt."
+  },
+  {
+    "sample_id": "CSI-FEE-011",
+    "category": "fake_college_fee",
+    "message_text": "Accounts Office Notice (Circular #ACC/2026/08): Even-semester tuition fee payment window closes on the 30th. Please pay exclusively inside your official student ERP portal https://erp.[college].ac.in. Do not pay to personal UPI IDs.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Should NOT be flagged despite mentioning 'tuition fee' and a closing date; cites circular number, .ac.in ERP template, and explicitly rejects personal UPI."
+  },
+  {
+    "sample_id": "CSI-FEE-012",
+    "category": "fake_college_fee",
+    "message_text": "Hostel Office Reminder: Mess and hostel dues for the upcoming term can be cleared via the authorized payment gateway on the college portal or directly at the Accounts counter between 10 AM and 4 PM.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Legitimate fee reminder directing students to authorized portal/in-person counter."
+  },
+  {
+    "sample_id": "CSI-FEE-013",
+    "category": "fake_college_fee",
+    "message_text": "Library Notice: Please return overdue books to the central library desk by Friday to avoid standard daily late fines. No online link or UPI payment is sent over SMS.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Normal library reminder referencing late fines without any payment trap."
+  },
+  {
+    "sample_id": "CSI-FEE-014",
+    "category": "fake_college_fee",
+    "message_text": "College IT Helpdesk: Never share your campus portal password or OTP with anyone. Always verify that the college website ends with our official .ac.in domain before logging in.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://ernet.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Official-style cybersecurity reminder mentioning OTP/password safely to warn students."
+  },
+  {
+    "sample_id": "CSI-FEE-015",
+    "category": "fake_college_fee",
+    "message_text": "Registrar Office: To verify whether any college or university is officially recognized, students and parents may check the updated listings published on https://www.ugc.gov.in.",
+    "source_type": "synthetic",
+    "synthetic": true,
+    "label": "legitimate",
+    "warning_signs": [],
+    "evidence_url": "https://www.ugc.gov.in",
+    "evidence_notes": "Synthetic benign test example created to measure false-positive resistance; not a verified real college or government announcement.",
+    "expected_detection_reason": "Genuine verification notice pointing to the official UGC website."
+  }
+]

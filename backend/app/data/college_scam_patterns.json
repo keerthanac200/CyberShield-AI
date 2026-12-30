@@ -1,0 +1,294 @@
+{
+  "version": "1.1.0",
+  "combo_bonus": 15,
+  "csc_fee_cap_inr": 30,
+  "official_verification_domains": {
+    "aicte": ["aicte-india.org"],
+    "nsp": ["scholarships.gov.in"],
+    "rbi": ["rbi.org.in"],
+    "nta": ["nta.ac.in"],
+    "ugc": ["ugc.gov.in"]
+  },
+  "college_url_keywords": [
+    "examfee",
+    "hallticket",
+    "admitcard",
+    "recheck",
+    "feepay",
+    "scholarship"
+  ],
+  "categories": {
+    "fake_internship": {
+      "label": "Fake internship offer",
+      "keywords": [
+        "internship",
+        "intern",
+        "stipend",
+        "summer training",
+        "aicte",
+        "joining letter",
+        "certificate program"
+      ],
+      "official_source": "https://internship.aicte-india.org",
+      "recommendation": "Verify internships on the official AICTE National Internship Portal (https://internship.aicte-india.org) — legitimate internships never charge seat or processing fees."
+    },
+    "fake_placement_job": {
+      "label": "Fake placement or job offer",
+      "keywords": [
+        "placement",
+        "job offer",
+        "hr update",
+        "recruiter",
+        "offer letter",
+        "work from home",
+        "work-from-home",
+        "part-time",
+        "graduate trainee",
+        "freshers",
+        "interview slot",
+        "central bank",
+        "rbi recruitment",
+        "trial task",
+        "merchant task"
+      ],
+      "official_source": "https://www.rbi.org.in",
+      "recommendation": "Verify job offers on the employer's official careers page (for RBI: https://www.rbi.org.in) and through your college Training & Placement Cell."
+    },
+    "fake_scholarship": {
+      "label": "Fake scholarship announcement",
+      "keywords": [
+        "scholarship",
+        "nsp",
+        "merit grant",
+        "fellowship",
+        "dbt",
+        "free laptop",
+        "education grant",
+        "financial aid",
+        "cash award",
+        "student grant"
+      ],
+      "official_source": "https://scholarships.gov.in",
+      "recommendation": "Check scholarships strictly on the National Scholarship Portal (https://scholarships.gov.in). OTR is free, authorized CSC charges are capped at Rs. 30, and payouts use DBT."
+    },
+    "fake_exam_notification": {
+      "label": "Fake examination notification",
+      "keywords": [
+        "exam",
+        "examination",
+        "hall ticket",
+        "admit card",
+        "re-evaluation",
+        "re-checking",
+        "rechecking",
+        "semester result",
+        "answer key",
+        "question paper",
+        "timetable",
+        "viva",
+        "nta",
+        "ugc",
+        "grace marks",
+        "open-book"
+      ],
+      "official_source": "https://www.nta.ac.in",
+      "recommendation": "Verify exam notices and timetables only on official portals (https://www.nta.ac.in, https://www.ugc.gov.in, or your university's .ac.in website)."
+    },
+    "fake_college_fee": {
+      "label": "Fake college announcement or fee-payment link",
+      "keywords": [
+        "tuition fee",
+        "hostel fee",
+        "mess fee",
+        "library fine",
+        "caution money",
+        "accounts dept",
+        "accounts office",
+        "warden",
+        "principal",
+        "no-dues",
+        "seat-booking",
+        "seat confirmation",
+        "erp",
+        "maintenance charge",
+        "overdue penalty",
+        "campus portal"
+      ],
+      "official_source": "https://www.ugc.gov.in",
+      "recommendation": "Pay tuition, hostel, or exam fees only through your college's official ERP portal or in person at the Accounts Office — never to personal UPI IDs."
+    }
+  },
+  "signals": [
+    {
+      "tag": "upi_pin_trap",
+      "canonical_category": "upi_pin_trap",
+      "weight": 40,
+      "tier": 1,
+      "indicator": "Requests entering a UPI PIN or approving a collect request to receive money",
+      "pattern": "\\b(?:approve|accept)\\b[^.!?\\n]{0,40}\\b(?:upi\\s+collect|collect\\s+request)\\b|\\benter\\b[^.!?\\n]{0,25}\\bupi\\s+pin\\b[^.!?\\n]{0,35}\\b(?:receive|credit|refund|stipend|scholarship|cashback|release|claim)\\b|\\b(?:scan\\s+(?:the\\s+)?qr|upi\\s+pin)\\b[^.!?\\n]{0,40}\\b(?:receive|credit|refund|stipend|scholarship|release)\\b",
+      "recommendation": "Remember: entering your UPI PIN or approving a collect request ALWAYS sends money — it never receives stipends, refunds, or scholarships."
+    },
+    {
+      "tag": "leaked_paper_claim",
+      "canonical_category": "leaked_paper_claim",
+      "weight": 30,
+      "tier": 1,
+      "indicator": "Claims to sell leaked question papers, answer keys, or altered marks",
+      "pattern": "\\b(?:leaked\\s+(?:question\\s+)?paper|100%\\s*(?:matching\\s+)?answer\\s+key|guaranteed\\s+pass|change\\s+(?:your\\s+)?marks|update\\s+(?:your\\s+)?marks|increase\\s+(?:your\\s+)?marks|buy\\s+(?:the\\s+)?(?:paper|answer\\s+key))\\b",
+      "recommendation": "Ignore offers claiming leaked exam papers, guaranteed passes, or mark changes — they are fraudulent and risk disciplinary or legal action."
+    },
+    {
+      "tag": "personal_upi_qr",
+      "canonical_category": "personal_upi_qr",
+      "weight": 26,
+      "tier": 2,
+      "indicator": "Directs payment to a personal UPI ID, personal account, or attached QR code",
+      "pattern": "\\b(?:personal\\s+upi|personal\\s+(?:savings\\s+)?account|attached\\s+(?:personal\\s+)?qr|via\\s+qr\\s+code|scan\\s+(?:the\\s+)?(?:attached\\s+)?(?:personal\\s+)?qr|pay\\s+via\\s+upi)\\b",
+      "recommendation": "Never send college, internship, job, or scholarship payments to personal UPI IDs, personal accounts, or unverified QR codes."
+    },
+    {
+      "tag": "fake_account_change",
+      "canonical_category": "fake_account_change",
+      "weight": 26,
+      "tier": 2,
+      "indicator": "Claims an institution's bank or payment account has suddenly changed",
+      "pattern": "\\b(?:bank\\s+account\\s+(?:has\\s+)?changed|account\\s+changed\\s+temporarily|new\\s+bank\\s+account|instead\\s+of\\s+(?:using\\s+)?(?:the\\s+)?erp)\\b",
+      "recommendation": "Always confirm claimed bank-account changes directly in person at the college Accounts Office or on the official ERP noticeboard."
+    },
+    {
+      "tag": "forced_forwarding",
+      "canonical_category": "forced_forwarding",
+      "weight": 20,
+      "tier": 2,
+      "indicator": "Demands forwarding the message to multiple groups or friends to unlock a reward",
+      "pattern": "\\b(?:forward|share)\\b[^.!?\\n]{0,35}\\b(?:(?:\\d+|five|ten)\\s+(?:whatsapp\\s+)?(?:groups?|friends?|contacts?)|all\\s+(?:students?|groups?|friends?|contacts?))\\b",
+      "recommendation": "Official scholarships and notices never require forwarding messages to WhatsApp groups to unlock benefits."
+    },
+    {
+      "tag": "unverified_circular",
+      "canonical_category": "unverified_circular",
+      "weight": 18,
+      "tier": 2,
+      "indicator": "Claims sudden exam cancellation, postponement, or unsigned emergency circular",
+      "pattern": "\\b(?:unsigned\\s+notice|open[- ]book\\s+whatsapp|breaking\\s*[:!]|breaking\\s+(?:exam\\s+|official\\s+|urgent\\s+)?notice|emergency\\s+(?:exam\\s+)?notice)\\b|\\b(?:exam|examination)s?\\b[^.!?\\n]{0,35}\\b(?:is|has\\s+been|are)\\s+(?:postponed|cancelled|canceled|rescheduled)\\b|\\b(?:exam|examination)s?\\b[^.!?\\n]{0,35}\\b(?:postponed|cancelled|canceled|rescheduled)\\b[^.!?\\n]{0,45}\\b(?:unsigned|whatsapp|click|download|pdf|link|fee)\\b",
+      "recommendation": "Verify sudden exam cancellations or rule changes directly on official university, NTA, or UGC portals."
+    },
+    {
+      "tag": "no_interview",
+      "canonical_category": "no_interview",
+      "weight": 16,
+      "tier": 3,
+      "indicator": "Promises selection or approval without an interview, test, or application",
+      "pattern": "\\b(?:no\\s+interview|without\\s+(?:an?\\s+)?(?:interview|exam|test|applying)|no\\s+coding\\s+test|no\\s+aptitude\\s+test|direct\\s+selection|instant\\s+(?:approval|selection)|chosen\\s+without\\s+applying)\\b",
+      "recommendation": "Be cautious of internship, job, or scholarship offers claiming guaranteed selection without proper evaluation or application."
+    },
+    {
+      "tag": "off_platform_chat",
+      "canonical_category": "off_platform_chat",
+      "weight": 14,
+      "tier": 3,
+      "indicator": "Moves communication to personal WhatsApp, Telegram, or an informal new number",
+      "pattern": "\\b(?:whatsapp\\s+only|reply\\s+on\\s+whatsapp|on\\s+whatsapp\\s+or\\s+telegram|whatsapp/telegram|telegram\\s+(?:task|internship|hr|desk|wallet)|new\\s+number)\\b|\\b(?:on|via|through)\\s+(?:whatsapp|telegram)\\b",
+      "recommendation": "Verify opportunities through official institutional email addresses and portals rather than personal WhatsApp or Telegram chats."
+    },
+    {
+      "tag": "generic_email_domain",
+      "canonical_category": "generic_email_domain",
+      "weight": 14,
+      "tier": 3,
+      "indicator": "Uses a personal/free email address instead of an official institutional domain",
+      "pattern": "\\b[a-z0-9._%+-]+@(?:gmail|yahoo|hotmail|outlook|rediffmail)\\.(?:com|in)\\b",
+      "recommendation": "Legitimate recruiters, universities, and government bodies communicate from verified institutional email domains."
+    },
+    {
+      "tag": "impersonation",
+      "canonical_category": "impersonation",
+      "weight": 12,
+      "tier": 3,
+      "indicator": "References an official authority or role without verified domain proof",
+      "pattern": "\\b(?:principal\\s+office|hostel\\s+warden|accounts\\s+dept|ministry\\s+internship|aicte\\s+partner|govt[- ]approved|central\\s+bank|scholarship\\s+portal\\s+notice|campus\\s+portal\\s+security|controller\\s+of\\s+examinations)\\b",
+      "recommendation": "Verify messages claiming to be from principals, wardens, HR, or ministries through an independent official contact."
+    },
+    {
+      "tag": "pii_harvesting",
+      "canonical_category": "pii_harvesting",
+      "weight": 12,
+      "tier": 3,
+      "indicator": "Prompts submitting personal details through an unverified external form",
+      "pattern": "\\b(?:fill\\s+(?:out\\s+)?this\\s+external\\s+form|external\\s+form|submit\\s+(?:your\\s+)?details\\s+via\\s+(?:form|link)|email\\s+(?:your\\s+)?(?:aadhaar|pan))\\b",
+      "recommendation": "Avoid submitting personal or identity details through unverified external forms."
+    },
+    {
+      "tag": "college_fee_demand",
+      "canonical_category": "advance_payment",
+      "weight": 28,
+      "tier": 2,
+      "indicator": "Requests an upfront fee, deposit, charge, or urgent payment",
+      "pattern": "\\b(?:seat[- ]lock\\s+fee|seat[- ]booking\\s+fee|certificate[- ]booking\\s+fee|training\\s+kit\\s+fee|id\\s+verification\\s+charge|laptop\\s+shipping\\s+deposit|processing\\s+charge|file\\s+verification\\s+charge|gst\\s+charge|re[- ]validation\\s+fee|maintenance\\s+charge|overdue\\s+penalty|expedited\\s+approval\\s+fee|security\\s+deposit|deposit\\s+(?:rs\\.?|inr|₹)|pay\\s+(?:rs\\.?|inr|₹)\\s*\\d+|transfer\\s+(?:rs\\.?|inr|₹)\\s*\\d+|send\\s+(?:rs\\.?|inr|₹)\\s*\\d+|(?:by|via|through|before|requires?)\\s+(?:paying|transferring|sending)\\s+(?:rs\\.?|inr|₹)\\s*\\d+)\\b",
+      "recommendation": "Do not pay unverified upfront fees, deposits, or processing charges to claim internships, jobs, scholarships, or exam documents."
+    },
+    {
+      "tag": "college_task_scam",
+      "canonical_category": "job_investment",
+      "weight": 18,
+      "tier": 2,
+      "indicator": "Mentions a guaranteed return, task job, or easy-money offer",
+      "pattern": "\\b(?:liking\\s+youtube\\s+videos?|rating\\s+hotels?|prepaid\\s+merchant\\s+task|unlock\\s+(?:the\\s+)?next\\s+(?:prepaid\\s+)?task|trial\\s+tasks?|paying\\s+\\d+%\\s+return|rs\\.?\\s*\\d+\\s*(?:/|per\\s*)\\s*day)\\b",
+      "recommendation": "Be wary of part-time task jobs or prepaid merchant tasks promising easy daily income or guaranteed returns."
+    },
+    {
+      "tag": "college_unrealistic_reward",
+      "canonical_category": "prize_lottery",
+      "weight": 25,
+      "tier": 2,
+      "indicator": "Prize, lottery, or unrealistic reward claim",
+      "pattern": "\\b(?:free\\s+(?:student\\s+)?laptop|free\\s+laptop\\s+scheme|guaranteed\\s+cash\\s+grant|youth\\s+cash\\s+award|won\\s+(?:a\\s+)?scholarship\\s+without\\s+applying)\\b|\\b(?:won|selected|approved)\\b[^.!?\\n]{0,55}\\b(?:scholarship|grant|fellowship)\\b[^.!?\\n]{0,40}\\b(?:without\\s+applying|to\\s+claim)\\b",
+      "recommendation": "Be skeptical of unsolicited free laptop, cash-grant, or award claims; verify strictly on official government portals."
+    },
+    {
+      "tag": "college_otp_request",
+      "canonical_category": "otp_request",
+      "weight": 35,
+      "tier": 1,
+      "indicator": "Requests an OTP or one-time verification code",
+      "pattern": "\\b(?:sharing|sending|providing|entering)\\b[^.!?\\n]{0,65}\\b(?:\\d+[- ]digit\\s+)?(?:otp|one[- ]time\\s+password|verification\\s+code)\\b|\\b(?:submit|submitting)\\b[^.!?\\n]{0,65}\\b(?:\\d+[- ]digit\\s+)?(?:otp|one[- ]time\\s+password|verification\\s+code)\\b",
+      "recommendation": "Never share OTPs or verification codes with anyone."
+    },
+    {
+      "tag": "college_sensitive_doc",
+      "canonical_category": "banking_details",
+      "weight": 30,
+      "tier": 2,
+      "indicator": "Requests sensitive identity or banking details before verification",
+      "pattern": "\\b(?:email|send|sending|share|sharing|submit|submitting|upload|uploading)\\b[^.!?\\n]{0,50}\\b(?:aadhaar(?:\\s+(?:copy|number|card))?|pan\\s+(?:card|number)|bank\\s+details|bank\\s+account(?:\\s+(?:copy|number))?|account\\s+number)\\b",
+      "recommendation": "Never email Aadhaar, PAN, or banking copies to unverified contacts."
+    },
+    {
+      "tag": "college_apk_install",
+      "canonical_category": "install_app",
+      "weight": 35,
+      "tier": 1,
+      "indicator": "Requests to install an unknown app or remote-access tool",
+      "pattern": "\\b[a-z0-9-]+\\.apk\\b|\\b(?:install|download)\\b[^.!?\\n]{0,45}\\bapk\\b",
+      "recommendation": "Do not download or install APK files from messaging links; use only official app stores."
+    },
+    {
+      "tag": "college_urgency",
+      "canonical_category": "urgency",
+      "weight": 18,
+      "tier": 3,
+      "indicator": "Uses urgent threats or high-pressure language",
+      "pattern": "\\b(?:final\\s+reminder|breaking\\s+notice|before\\s+\\d+\\s*(?:pm|am)\\s+today|within\\s+\\d+\\s*(?:hours?|hrs?|minutes?|mins?)|right\\s+now|right\\s+away|de[- ]registration|lock[- ]out\\s+tonight|permanently\\s+deleted|debarred)\\b",
+      "recommendation": "Pause and verify independently instead of reacting to urgent deadlines or threats."
+    },
+    {
+      "tag": "college_stipend_reward",
+      "canonical_category": "college_unrealistic_stipend",
+      "weight": 16,
+      "tier": 3,
+      "indicator": "Promises an unusually high guaranteed stipend or easy daily pay",
+      "pattern": "\\b(?:rs\\.?\\s*(?:2[5-9]|\\d{3}),?\\d{3}/month\\s+stipend|guaranteed\\s+(?:certificate\\s*\\+\\s*)?rs\\.?\\s*\\d{2},?\\d{3})\\b",
+      "recommendation": "Verify unusually high stipend or salary claims independently through your placement cell or the official portal."
+    }
+  ]
+}
