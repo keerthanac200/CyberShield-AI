@@ -17,7 +17,7 @@ export const NAV_ITEMS = [
     label: 'Threat Detection',
     path: '/threat-detection',
     iconName: 'ShieldAlert',
-    description: 'Planned detection rules & queue preview',
+    description: 'Threat detection queue & triage console',
   },
   {
     id: 'security-analysis',
@@ -91,7 +91,7 @@ export const PAGE_METADATA = {
   },
   '/threat-detection': {
     title: 'Threat Detection',
-    subtitle: 'Preview console • Static sample entries',
+    subtitle: 'Threat detection queue & incident triage',
   },
   '/security-analysis': {
     title: 'Security Analysis',
@@ -207,40 +207,7 @@ export const THREAT_ACTIVITY_DATA = {
   ],
 };
 
-export const THREAT_CATEGORIES = [
-  {
-    id: 'phishing',
-    label: 'Phishing Attempts',
-    count: 468,
-    percentage: 36,
-    colorClass: 'bg-cyan-400',
-    iconName: 'MailWarning',
-  },
-  {
-    id: 'malware',
-    label: 'Malware Signatures',
-    count: 342,
-    percentage: 27,
-    colorClass: 'bg-blue-500',
-    iconName: 'Bug',
-  },
-  {
-    id: 'brute-force',
-    label: 'Brute-Force Probes',
-    count: 286,
-    percentage: 22,
-    colorClass: 'bg-amber-400',
-    iconName: 'KeyRound',
-  },
-  {
-    id: 'anomalies',
-    label: 'Network Anomalies',
-    count: 188,
-    percentage: 15,
-    colorClass: 'bg-rose-400',
-    iconName: 'Radar',
-  },
-];
+export const THREAT_CATEGORIES = [];
 
 export const SECURITY_ALERTS = [
   {

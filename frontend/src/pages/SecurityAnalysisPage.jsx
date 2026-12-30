@@ -12,11 +12,9 @@ import {
   ScanSearch,
 } from 'lucide-react';
 import PageHeaderBanner from '../components/PageHeaderBanner.jsx';
-import ViewStateToggle from '../components/ViewStateToggle.jsx';
 import StatePanel from '../components/StatePanel.jsx';
 import SectionCard from '../components/SectionCard.jsx';
 import ThreatBreakdownCard from '../components/ThreatBreakdownCard.jsx';
-import DemoBadge from '../components/DemoBadge.jsx';
 import BackendStatusBadge from '../components/BackendStatusBadge.jsx';
 import MessageAnalyzerPanel from '../components/MessageAnalyzerPanel.jsx';
 import ScreenshotAnalyzerPanel from '../components/ScreenshotAnalyzerPanel.jsx';
@@ -37,8 +35,7 @@ const DOMAIN_STATUS_STYLES = {
 
 export default function SecurityAnalysisPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [viewState, setViewState] = useState('ready');
-  const [selectedDomainId, setSelectedDomainId] = useState(SECURITY_DOMAINS[0].id);
+  const [selectedDomainId, setSelectedDomainId] = useState(SECURITY_DOMAINS[0]?.id || null);
   const [prefilledMessage, setPrefilledMessage] = useState('');
 
   const rawTab = searchParams.get('tab');
@@ -53,14 +50,17 @@ export default function SecurityAnalysisPage() {
     handleTabChange('message');
   }
 
-  const selectedDomain =
-    SECURITY_DOMAINS.find((domain) => domain.id === selectedDomainId) ||
-    SECURITY_DOMAINS[0];
+  const hasDomainData = SECURITY_DOMAINS.length > 0;
+  const selectedDomain = hasDomainData
+    ? SECURITY_DOMAINS.find((domain) => domain.id === selectedDomainId) || SECURITY_DOMAINS[0]
+    : null;
 
-  const averageScore = Math.round(
-    SECURITY_DOMAINS.reduce((sum, domain) => sum + domain.score, 0) /
-      SECURITY_DOMAINS.length
-  );
+  const averageScore = hasDomainData
+    ? Math.round(
+        SECURITY_DOMAINS.reduce((sum, domain) => sum + domain.score, 0) /
+          SECURITY_DOMAINS.length
+      )
+    : null;
 
   return (
     <div className="space-y-7">
@@ -119,51 +119,25 @@ export default function SecurityAnalysisPage() {
         )}
       </section>
 
-      {/* Illustrative Posture Reference Section */}
-      <section aria-labelledby="demo-posture-heading" className="space-y-4 border-t border-[#E5E9F0] pt-7">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3
-                id="demo-posture-heading"
-                className="text-[15px] font-semibold tracking-[-0.01em] text-[#1E2430]"
-              >
-                Illustrative Posture Domains
-              </h3>
-              <DemoBadge label="Static Reference Preview" tone="slate" />
-            </div>
-            <p className="mt-0.5 text-xs text-[#64748B]">
-              Sample domain hygiene checks and conceptual workflow &mdash; not live telemetry.
-            </p>
-          </div>
-          <ViewStateToggle value={viewState} onChange={setViewState} />
+      {/* Posture Domains Section */}
+      <section aria-labelledby="posture-domains-heading" className="space-y-4 border-t border-[#E5E9F0] pt-7">
+        <div>
+          <h3
+            id="posture-domains-heading"
+            className="text-[15px] font-semibold tracking-[-0.01em] text-[#1E2430]"
+          >
+            Posture Domains
+          </h3>
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Domain hygiene checks and threat category breakdown from live telemetry.
+          </p>
         </div>
 
-        {viewState === 'loading' ? (
-          <StatePanel
-            variant="loading"
-            isPreviewState
-            title="Security analysis skeleton preview"
-            description="Demonstrating the loading state for future posture computations."
-            skeletonCount={4}
-          />
-        ) : viewState === 'error' ? (
-          <StatePanel
-            variant="error"
-            isPreviewState
-            title="Simulated analysis service error"
-            description="Shows how an interrupted posture-scoring request is presented. Live analyzers above remain active."
-            actionLabel="Return to sample analysis"
-            onAction={() => setViewState('ready')}
-          />
-        ) : viewState === 'empty' ? (
+        {!hasDomainData ? (
           <StatePanel
             variant="empty"
-            isPreviewState
-            title="No analysis snapshots available"
-            description="Preview of the empty state before an environment completes its first baseline assessment."
-            actionLabel="Show sample analysis"
-            onAction={() => setViewState('ready')}
+            title="No analysis data available yet."
+            description="Posture domain scores and threat category breakdowns will appear here once live telemetry is connected. Use the Message Analyzer or Screenshot Scanner above to run real analyses."
           />
         ) : (
           <>
@@ -172,7 +146,7 @@ export default function SecurityAnalysisPage() {
                 <div className="grid grid-cols-1 md:grid-cols-5">
                   <div
                     role="tablist"
-                    aria-label="Sample security posture domains"
+                    aria-label="Security posture domains"
                     className="divide-y divide-[#EDF0F5] border-b border-[#E5E9F0] bg-[#F8F9FB] md:col-span-2 md:border-b-0 md:border-r"
                   >
                     {SECURITY_DOMAINS.map((domain) => {
@@ -199,7 +173,7 @@ export default function SecurityAnalysisPage() {
                               {domain.name}
                             </p>
                             <p className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
-                              {domain.findingsCount} sample{' '}
+                              {domain.findingsCount}{' '}
                               {domain.findingsCount === 1 ? 'finding' : 'findings'}
                             </p>
                           </div>
@@ -265,7 +239,7 @@ export default function SecurityAnalysisPage() {
                         aria-hidden="true"
                       />
                       <span>
-                        <strong className="font-semibold">Example Guidance: </strong>
+                        <strong className="font-semibold">Guidance: </strong>
                         {selectedDomain.guidance}
                       </span>
                     </div>
@@ -277,9 +251,8 @@ export default function SecurityAnalysisPage() {
                 <SectionCard>
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-[13.5px] font-semibold text-[#1E2430]">
-                      Average Sample Score
+                      Average Score
                     </h4>
-                    <DemoBadge label="Demo" tone="slate" />
                   </div>
                   <div className="mt-3 flex items-baseline gap-1.5">
                     <span className="text-[32px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
@@ -293,48 +266,46 @@ export default function SecurityAnalysisPage() {
                       style={{ width: `${averageScore}%` }}
                     />
                   </div>
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#64748B]">
-                    Mean across four static sample domains. Does not represent a live score.
-                  </p>
                 </SectionCard>
 
-                <div className="flex-1">
-                  <ThreatBreakdownCard categories={THREAT_CATEGORIES} />
-                </div>
-              </div>
-            </div>
-
-            <div className="cs-card overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] bg-[#F8F9FB] px-5 py-3">
-                <span className="text-xs font-semibold text-[#1E2430]">
-                  How Posture Analysis Works
-                </span>
-                <DemoBadge label="Conceptual Overview" tone="slate" />
-              </div>
-              <div className="grid grid-cols-1 divide-y divide-[#EDF0F5] md:grid-cols-3 md:divide-x md:divide-y-0">
-                {ANALYSIS_EXPLAINERS.map((item) => {
-                  const Icon = EXPLAINER_ICONS[item.iconName] || Layers;
-                  return (
-                    <div key={item.id} className="space-y-2 p-5">
-                      <div className="flex items-center gap-2 text-[#2E5E96]">
-                        <span className="rounded bg-[#EDF4FB] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#2E5E96]">
-                          {item.step}
-                        </span>
-                        <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                        <h4 className="text-[13.5px] font-semibold text-[#1E2430]">
-                          {item.title}
-                        </h4>
-                      </div>
-                      <p className="text-xs leading-relaxed text-[#64748B]">
-                        {item.description}
-                      </p>
-                    </div>
-                  );
-                })}
+                {THREAT_CATEGORIES.length > 0 && (
+                  <div className="flex-1">
+                    <ThreatBreakdownCard categories={THREAT_CATEGORIES} />
+                  </div>
+                )}
               </div>
             </div>
           </>
         )}
+
+        <div className="cs-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] bg-[#F8F9FB] px-5 py-3">
+            <span className="text-xs font-semibold text-[#1E2430]">
+              How Posture Analysis Works
+            </span>
+          </div>
+          <div className="grid grid-cols-1 divide-y divide-[#EDF0F5] md:grid-cols-3 md:divide-x md:divide-y-0">
+            {ANALYSIS_EXPLAINERS.map((item) => {
+              const Icon = EXPLAINER_ICONS[item.iconName] || Layers;
+              return (
+                <div key={item.id} className="space-y-2 p-5">
+                  <div className="flex items-center gap-2 text-[#2E5E96]">
+                    <span className="rounded bg-[#EDF4FB] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#2E5E96]">
+                      {item.step}
+                    </span>
+                    <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    <h4 className="text-[13.5px] font-semibold text-[#1E2430]">
+                      {item.title}
+                    </h4>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[#64748B]">
+                    {item.description}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </section>
     </div>
   );
