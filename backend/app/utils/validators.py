@@ -8,6 +8,11 @@ from app.utils.security import get_max_upload_size_bytes, sanitize_filename
 
 ALLOWED_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
 ALLOWED_IMAGE_CONTENT_TYPES = frozenset({"image/jpeg", "image/png"})
+_EXPECTED_CONTENT_TYPE_BY_EXTENSION = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
 
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -37,6 +42,12 @@ async def validate_screenshot_upload(upload: UploadFile) -> tuple[str, str, byte
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Unsupported image format. Only JPG, JPEG, and PNG screenshots are allowed.",
+        )
+
+    if _EXPECTED_CONTENT_TYPE_BY_EXTENSION[extension] != content_type:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Declared image MIME type does not match the file extension.",
         )
 
     max_bytes = get_max_upload_size_bytes()

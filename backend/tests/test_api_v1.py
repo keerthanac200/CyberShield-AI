@@ -185,6 +185,95 @@ class TestScreenshotEndpoint(unittest.TestCase):
         self.assertEqual(reads, 1)
         self.assertTrue(fake.closed)
 
+    def _post_mocked_screenshot(self, filename: str, payload: bytes, content_type: str):
+        mocked_ai = ScamAnalysisResult(
+            risk_level=RiskLevel.LOW,
+            risk_score=0,
+            suspicious_indicators=[],
+            explanation="No common indicators detected.",
+            recommended_actions=["Verify sender independently."],
+            analysis_provider=AnalysisProvider.RULE_BASED,
+            is_fallback=True,
+            disclaimer=UNCERTAINTY_DISCLAIMER,
+        )
+        with patch(
+            "app.api.routes.screenshot.extract_text_from_image",
+            new=AsyncMock(return_value="Hello, see you tomorrow."),
+        ), patch(
+            "app.api.routes.screenshot.analyze_text",
+            new=AsyncMock(return_value=mocked_ai),
+        ):
+            return self.client.post(
+                "/api/v1/analyze/screenshot",
+                files={"file": (filename, payload, content_type)},
+            )
+
+    def test_valid_jpeg_extension_upload(self) -> None:
+        response = self._post_mocked_screenshot("receipt_check.jpeg", VALID_JPEG_BYTES, "image/jpeg")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertRegex(body["filename"], r"^screenshot_[0-9a-f]{12}\.jpeg$")
+        self.assertNotIn("receipt_check", body["filename"].lower())
+        self.assertEqual(body["content_type"], "image/jpeg")
+
+    def test_valid_uppercase_png_extension_and_mime_param(self) -> None:
+        response = self._post_mocked_screenshot("SENSITIVE_DOC.PNG", VALID_PNG_BYTES, "image/png; charset=binary")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertRegex(body["filename"], r"^screenshot_[0-9a-f]{12}\.png$")
+        self.assertNotIn("sensitive_doc", body["filename"].lower())
+        self.assertEqual(body["content_type"], "image/png")
+
+    def test_png_extension_with_jpeg_mime_rejected(self) -> None:
+        secret_name = "private_salary_slip.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_PNG_BYTES, "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn(secret_name, response.text)
+        self.assertNotIn("private_salary_slip", response.text)
+
+    def test_jpg_extension_with_png_mime_rejected(self) -> None:
+        secret_name = "private_bank_alert.jpg"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_JPEG_BYTES, "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn(secret_name, response.text)
+        self.assertNotIn("private_bank_alert", response.text)
+
+    def test_jpeg_extension_with_png_mime_rejected(self) -> None:
+        secret_name = "private_kyc_copy.jpeg"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_JPEG_BYTES, "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn(secret_name, response.text)
+        self.assertNotIn("private_kyc_copy", response.text)
+
+    def test_png_extension_with_jpeg_bytes_rejected(self) -> None:
+        secret_name = "mismatched_jpeg_bytes.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_JPEG_BYTES, "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn(secret_name, response.text)
+        self.assertNotIn("mismatched_jpeg_bytes", response.text)
+
+    def test_jpg_extension_with_png_bytes_rejected(self) -> None:
+        secret_name = "mismatched_png_bytes.jpg"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_PNG_BYTES, "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn(secret_name, response.text)
+        self.assertNotIn("mismatched_png_bytes", response.text)
+
 
 class TestEmergencyEndpoint(unittest.TestCase):
     """Tests for GET /api/v1/emergency/{category}."""
