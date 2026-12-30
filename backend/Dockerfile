@@ -29,6 +29,22 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --only-binary :all: -r requirements.txt
 
+# Remove unused setuptools bundled by python:3.14-slim (not required at runtime)
+RUN set -eux; \
+    find /usr/local /usr/lib -maxdepth 6 \( -iname 'setuptools*' -o -iname 'pkg_resources*' \); \
+    pip uninstall -y setuptools; \
+    rm -rf \
+        /usr/local/lib/python3.14/ensurepip/_bundled/setuptools-*.whl \
+        /usr/local/lib/python3.14/site-packages/setuptools \
+        /usr/local/lib/python3.14/site-packages/setuptools-*.dist-info \
+        /usr/local/lib/python3.14/site-packages/setuptools-*.egg-info \
+        /usr/local/lib/python3.14/site-packages/_distutils_hack \
+        /usr/local/lib/python3.14/site-packages/distutils-precedence.pth \
+        /usr/local/lib/python3.14/site-packages/pkg_resources; \
+    remaining="$(find /usr/local/lib/python3.14 -maxdepth 4 \( -iname 'setuptools*' -o -iname 'pkg_resources*' \))"; \
+    test -z "$remaining" || { echo "Unexpected remaining setuptools artifacts: $remaining" >&2; exit 1; }; \
+    python -c "import importlib.util; assert importlib.util.find_spec('setuptools') is None, 'setuptools still importable'; assert importlib.util.find_spec('pkg_resources') is None, 'pkg_resources still importable'; import pip, fastapi, uvicorn, pydantic, httpx, psycopg, PIL.Image, cv2, numpy, onnxruntime, rapidocr; print('setuptools removed; pip and runtime imports ok')"
+
 COPY --chown=appuser:appuser app ./app
 
 USER appuser
