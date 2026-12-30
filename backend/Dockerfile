@@ -29,7 +29,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --only-binary :all: -r requirements.txt
 
-# Remove unused setuptools bundled by python:3.14-slim (not required at runtime)
+# Remove unused setuptools, pip, and ensurepip bundled by python:3.14-slim
+# (not required at runtime; also removes pip's vendored CycloneDX SBOM reference to setuptools 70.3.0)
 RUN set -eux; \
     find /usr/local /usr/lib -maxdepth 6 \( -iname 'setuptools*' -o -iname 'pkg_resources*' \); \
     pip uninstall -y setuptools; \
@@ -44,7 +45,20 @@ RUN set -eux; \
     remaining="$(find /usr/local/lib/python3.14 -maxdepth 4 -not -path '*/pip/_vendor/*' \( -iname 'setuptools*' -o -iname 'pkg_resources*' \))"; \
     test -z "$remaining" || { echo "Unexpected remaining standalone setuptools artifacts: $remaining" >&2; exit 1; }; \
     pip --version; \
-    python -c "import importlib.util; assert importlib.util.find_spec('setuptools') is None, 'setuptools still importable'; assert importlib.util.find_spec('pkg_resources') is None, 'pkg_resources still importable'; import fastapi, uvicorn, pydantic, httpx, psycopg, PIL.Image, cv2, numpy, onnxruntime, rapidocr; print('setuptools removed; pip and runtime imports ok')"
+    python -m pip uninstall -y pip; \
+    rm -rf \
+        /usr/local/lib/python3.14/ensurepip \
+        /usr/local/lib/python3.14/site-packages/pip \
+        /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
+        /usr/local/lib/python3.14/site-packages/pip-*.egg-info \
+        /usr/local/bin/pip \
+        /usr/local/bin/pip3 \
+        /usr/local/bin/pip3.14; \
+    remaining_pkg="$(find /usr/local/lib/python3.14 -maxdepth 4 \( -iname 'setuptools*' -o -iname 'pkg_resources*' -o -name 'pip' -o -name 'pip-*.dist-info' -o -name 'pip-*.egg-info' -o -name 'pip-*.whl' -o -name 'ensurepip' -o -name 'ensurepip-*' \))"; \
+    test -z "$remaining_pkg" || { echo "Unexpected remaining packaging artifacts: $remaining_pkg" >&2; exit 1; }; \
+    remaining_bin="$(find /usr/local/bin -maxdepth 1 \( -type f -o -type l \) \( -name 'pip' -o -name 'pip[0-9]*' \))"; \
+    test -z "$remaining_bin" || { echo "Unexpected remaining pip executables: $remaining_bin" >&2; exit 1; }; \
+    python -c "import importlib.util; leftover = [m for m in ('pip', 'ensurepip', 'setuptools', 'pkg_resources') if importlib.util.find_spec(m) is not None]; assert not leftover, f'Packaging modules still importable: {leftover}'; import fastapi, uvicorn, pydantic, httpx, psycopg, PIL.Image, cv2, numpy, onnxruntime, rapidocr; print('setuptools, pkg_resources, pip, and ensurepip removed; runtime imports ok')"
 
 COPY --chown=appuser:appuser app ./app
 
