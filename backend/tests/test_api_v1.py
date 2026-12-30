@@ -1,11 +1,14 @@
 """Endpoint tests for all four CyberShield AI API v1 MVP endpoints."""
 
 import asyncio
+import io
 import unittest
-from unittest.mock import AsyncMock, patch
+import warnings
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.main import app
 from app.models.schemas import AnalysisProvider, RiskLevel, ScamAnalysisResult
@@ -273,6 +276,101 @@ class TestScreenshotEndpoint(unittest.TestCase):
         self.assertEqual(response.status_code, 415)
         self.assertNotIn(secret_name, response.text)
         self.assertNotIn("mismatched_png_bytes", response.text)
+
+    def test_image_exceeding_max_dimension_returns_413(self) -> None:
+        buf = io.BytesIO()
+        Image.new("1", (10_001, 1)).save(buf, format="PNG")
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("wide_banner.png", buf.getvalue(), "image/png")},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertNotIn("wide_banner", response.text)
+
+    def test_decompression_bomb_warning_returns_413_without_calling_ocr(self) -> None:
+        def _warn_bomb(_stream):
+            warnings.warn("Image size exceeds decompression bomb limit", Image.DecompressionBombWarning)
+            raise AssertionError("DecompressionBombWarning should have been converted to an error")
+
+        reader_mock = MagicMock()
+        with patch("app.services.ocr_service.Image.open", side_effect=_warn_bomb), patch(
+            "app.services.ocr_service._get_reader",
+            reader_mock,
+        ):
+            response = self.client.post(
+                "/api/v1/analyze/screenshot",
+                files={"file": ("bomb_warning.png", VALID_PNG_BYTES, "image/png")},
+            )
+        self.assertEqual(response.status_code, 413)
+        self.assertNotIn("bomb_warning", response.text)
+        reader_mock.assert_not_called()
+
+    def test_truncated_three_byte_invalid_signature_returns_415(self) -> None:
+        secret_name = "tiny_invalid_sig.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, b"abc", "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("tiny_invalid_sig", response.text)
+
+    def test_truncated_three_byte_jpeg_signature_returns_400(self) -> None:
+        secret_name = "tiny_truncated_jpeg.jpg"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, b"\xff\xd8\xff", "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("tiny_truncated_jpeg", response.text)
+
+    def test_disguised_gif_renamed_to_png_returns_415(self) -> None:
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(255, 255, 255)).save(buf, format="GIF")
+        secret_name = "disguised_gif_upload.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, buf.getvalue(), "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("disguised_gif_upload", response.text)
+
+    def test_disguised_webp_renamed_to_png_returns_415(self) -> None:
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(255, 255, 255)).save(buf, format="WEBP")
+        secret_name = "disguised_webp_upload.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, buf.getvalue(), "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("disguised_webp_upload", response.text)
+
+    def test_empty_content_type_returns_415(self) -> None:
+        secret_name = "missing_mime_type.png"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_PNG_BYTES, "")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("missing_mime_type", response.text)
+
+    def test_double_extension_returns_415(self) -> None:
+        secret_name = "invoice.png.exe"
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": (secret_name, VALID_PNG_BYTES, "image/png")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("invoice", response.text)
+
+    def test_path_traversal_mismatched_upload_hides_filename(self) -> None:
+        response = self.client.post(
+            "/api/v1/analyze/screenshot",
+            files={"file": ("../../private_pan_card.png", VALID_PNG_BYTES, "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 415)
+        self.assertNotIn("private_pan_card", response.text)
+        self.assertNotIn("..", response.text)
 
 
 class TestEmergencyEndpoint(unittest.TestCase):
