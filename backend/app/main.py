@@ -18,6 +18,7 @@ from app.services.ocr_service import (
     warmup_ocr_reader,
 )
 from app.services.report_service import init_report_storage, is_database_configured
+from app.utils.body_size import MaxJsonBodySizeMiddleware
 from app.utils.rate_limit import check_request_rate_limit
 from app.utils.security import get_allowed_origins
 
@@ -54,6 +55,11 @@ def _is_sensitive_no_store_path(path: str) -> bool:
         or path.startswith("/api/v1/analyze/")
         or path == "/api/v1/chat"
     )
+
+
+# Registered before add_security_headers and CORSMiddleware so 413 responses
+# inherit CORS headers, baseline security headers, and Cache-Control: no-store.
+app.add_middleware(MaxJsonBodySizeMiddleware)
 
 
 @app.middleware("http")
