@@ -1,0 +1,125 @@
+name: Container Security Scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-security-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_TAG: cybershield-backend:scan-${{ github.run_id }}
+  REPORT_DIR: trivy-reports
+
+jobs:
+  trivy-scan:
+    name: Build & Scan Backend Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build backend Docker image (local only, never pushed)
+        run: |
+          docker build \
+            --no-cache \
+            --file backend/Dockerfile \
+            --tag "${IMAGE_TAG}" \
+            backend
+
+      - name: Prepare report directory
+        run: mkdir -p "${REPORT_DIR}"
+
+      - name: Scan image with Trivy (JSON report, all severities)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: ${{ env.IMAGE_TAG }}
+          scanners: 'vuln'
+          vuln-type: 'os,library'
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          format: 'json'
+          output: '${{ env.REPORT_DIR }}/trivy-report.json'
+          hide-progress: 'true'
+          timeout: '10m0s'
+
+      - name: Scan image with Trivy (human-readable table report)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: ${{ env.IMAGE_TAG }}
+          scanners: 'vuln'
+          vuln-type: 'os,library'
+          severity: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          format: 'table'
+          output: '${{ env.REPORT_DIR }}/trivy-report.txt'
+          hide-progress: 'true'
+          timeout: '10m0s'
+
+      - name: Write severity summary to step summary
+        if: always() && hashFiles('trivy-reports/trivy-report.json') != ''
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from collections import Counter
+          from pathlib import Path
+
+          report_path = Path(os.environ["REPORT_DIR"]) / "trivy-report.json"
+          data = json.loads(report_path.read_text(encoding="utf-8"))
+          severities = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
+          totals = Counter()
+          fixable = Counter()
+          rows = []
+
+          for result in data.get("Results") or []:
+              target = result.get("Target", "unknown")
+              rtype = result.get("Type", "unknown")
+              vulns = result.get("Vulnerabilities") or []
+              rc = Counter()
+              for v in vulns:
+                  sev = (v.get("Severity") or "UNKNOWN").upper()
+                  totals[sev] += 1
+                  rc[sev] += 1
+                  if v.get("FixedVersion"):
+                      fixable[sev] += 1
+              rows.append((target, rtype, len(vulns), rc))
+
+          lines = [
+              "## Trivy Container Vulnerability Summary",
+              "",
+              "| Severity | Count | Fixable |",
+              "| :--- | :---: | :---: |",
+          ]
+          for s in severities:
+              lines.append(f"| **{s}** | {totals[s]} | {fixable[s]} |")
+          lines.append(f"| **TOTAL** | **{sum(totals.values())}** | **{sum(fixable.values())}** |")
+          lines.extend(["", "### Breakdown by Target", "", "| Target | Type | Total | C / H / M / L / U |", "| :--- | :--- | :---: | :---: |"])
+          for target, rtype, count, rc in rows:
+              breakdown = f"{rc['CRITICAL']} / {rc['HIGH']} / {rc['MEDIUM']} / {rc['LOW']} / {rc['UNKNOWN']}"
+              lines.append(f"| `{target}` | `{rtype}` | {count} | {breakdown} |")
+
+          summary_file = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary_file.open("a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload Trivy vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874 # v4.4.0
+        with:
+          name: trivy-backend-report-${{ github.run_id }}
+          path: ${{ env.REPORT_DIR }}/
+          retention-days: 30
+          if-no-files-found: error
