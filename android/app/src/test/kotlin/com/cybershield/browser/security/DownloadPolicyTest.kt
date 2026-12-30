@@ -115,6 +115,46 @@ class DownloadPolicyTest {
         assertEquals(DownloadDecision.AllowSafe, safePdfDecision)
     }
 
+    @Test
+    fun validateDownloadUrl_enforcesHttpsValidHostAndNoBackslash() {
+        assertTrue(DownloadPolicy.validateDownloadUrl("https://example.com/file.pdf") is UrlPolicy.InputResolution.LoadUrl)
+        assertTrue(DownloadPolicy.validateDownloadUrl("http://example.com/file.pdf") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("https://") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("https:///path.pdf") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("https://evil.com\\@trusted.com/a.pdf") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("https://example.com/\u202Epdf.exe") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("javascript:alert(1)") is UrlPolicy.InputResolution.Blocked)
+        assertTrue(DownloadPolicy.validateDownloadUrl("intent://dl/#Intent;end") is UrlPolicy.InputResolution.Blocked)
+    }
+
+    @Test
+    fun resolveRedirectUrl_resolvesRelativeHttpsAndBlocksUnsafeTargets() {
+        assertEquals(
+            UrlPolicy.InputResolution.LoadUrl("https://example.com/files/report.pdf"),
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "/files/report.pdf"),
+        )
+        assertEquals(
+            UrlPolicy.InputResolution.LoadUrl("https://cdn.example.com/app.pdf"),
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "//cdn.example.com/app.pdf"),
+        )
+        assertTrue(
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "http://example.com/downgrade.pdf")
+                is UrlPolicy.InputResolution.Blocked,
+        )
+        assertTrue(
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "javascript:alert(1)")
+                is UrlPolicy.InputResolution.Blocked,
+        )
+        assertTrue(
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "   ")
+                is UrlPolicy.InputResolution.Blocked,
+        )
+        assertTrue(
+            DownloadPolicy.resolveRedirectUrl("https://example.com/start", "http://[::invalid")
+                is UrlPolicy.InputResolution.Blocked,
+        )
+    }
+
     private fun scanResult(action: ScanAction, score: Int) = UrlScanResult(
         action = action,
         riskLevel = "medium",

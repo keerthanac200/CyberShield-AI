@@ -50,6 +50,7 @@ data class ReportSummary(
     val totalReports: Int,
     val byType: Map<String, Int>,
     val byRiskLevel: Map<String, Int>,
+    val averageRiskScore: Double? = null,
 )
 
 /**
@@ -129,10 +130,14 @@ object ReportsJson {
         val root = parseRootObject(rawJson) ?: return null
         val totalReports = (root["total_reports"] as? Number)?.toInt()?.coerceAtLeast(0)
             ?: return null
+        val avgRisk = (root["average_risk_score"] as? Number)
+            ?.toDouble()
+            ?.takeIf { it.isFinite() && it in 0.0..100.0 }
         return ReportSummary(
             totalReports = totalReports,
             byType = parseCountMap(root["by_type"]),
             byRiskLevel = parseCountMap(root["by_risk_level"]),
+            averageRiskScore = avgRisk,
         )
     }
 

@@ -44,13 +44,30 @@ object ChatJson {
     const val MAX_MESSAGE_LENGTH = 1000
     const val MAX_HISTORY_ITEMS = 10
 
+    /**
+     * Counts Unicode code points so supplementary characters (e.g. emojis) count as
+     * 1 character, matching Python's `str` length limit on the backend.
+     */
+    fun codePointCount(text: String): Int = text.codePointCount(0, text.length)
+
+    /**
+     * Truncates [text] to at most [maxCodePoints] Unicode code points without ever
+     * splitting a UTF-16 surrogate pair.
+     */
+    fun truncateCodePoints(text: String, maxCodePoints: Int = MAX_MESSAGE_LENGTH): String {
+        if (maxCodePoints <= 0 || text.isEmpty()) return ""
+        if (text.codePointCount(0, text.length) <= maxCodePoints) return text
+        val endIndex = text.offsetByCodePoints(0, maxCodePoints)
+        return text.substring(0, endIndex)
+    }
+
     fun buildRequestJson(
         message: String,
         history: List<ChatHistoryTurn> = emptyList(),
     ): String {
         val sb = StringBuilder()
         sb.append("{\"message\":\"")
-        sb.append(escapeJson(message.trim()))
+        sb.append(escapeJson(truncateCodePoints(message.trim(), MAX_MESSAGE_LENGTH)))
         sb.append("\",\"history\":[")
         val trimmedHistory = history.takeLast(MAX_HISTORY_ITEMS)
         trimmedHistory.forEachIndexed { idx, turn ->
@@ -58,7 +75,7 @@ object ChatJson {
             sb.append("{\"role\":\"")
             sb.append(escapeJson(turn.role))
             sb.append("\",\"content\":\"")
-            sb.append(escapeJson(turn.content.take(MAX_MESSAGE_LENGTH)))
+            sb.append(escapeJson(truncateCodePoints(turn.content, MAX_MESSAGE_LENGTH)))
             sb.append("\"}")
         }
         sb.append("]}")

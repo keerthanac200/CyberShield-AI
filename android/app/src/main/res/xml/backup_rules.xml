@@ -3,4 +3,5 @@
     <exclude domain="sharedpref" path="cybershield_prefs.xml" />
     <exclude domain="database" path="webview.db" />
     <exclude domain="database" path="webviewCache.db" />
+    <exclude domain="root" path="app_webview/" />
 </full-backup-content>

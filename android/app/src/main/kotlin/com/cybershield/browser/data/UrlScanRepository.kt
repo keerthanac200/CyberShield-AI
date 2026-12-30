@@ -28,6 +28,7 @@ class UrlScanRepository(
     )
 
     private val mutex = Mutex()
+    private var cacheGeneration: Long = 0L
     private val cache = object : LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean {
             return size > maxCacheEntries
@@ -43,7 +44,7 @@ class UrlScanRepository(
         val cleaned = url.trim()
         val key = sha256Hex(cleaned)
 
-        val existingDeferred = mutex.withLock {
+        val (startGeneration, existingDeferred) = mutex.withLock {
             if (!bypassCache) {
                 val now = clockMs()
                 val cached = cache[key]
@@ -59,21 +60,20 @@ class UrlScanRepository(
                 cache.remove(key)
             }
 
-            inFlight[key]?.let { return@withLock it }
-            null
+            cacheGeneration to inFlight[key]
         }
         if (existingDeferred != null) {
             return existingDeferred.await()
         }
 
         val deferred = CompletableDeferred<UrlScanResult>()
-        val shouldExecute = mutex.withLock {
+        val (effectiveGeneration, shouldExecute) = mutex.withLock {
             val concurrent = inFlight[key]
             if (concurrent != null) {
-                false
+                startGeneration to false
             } else {
                 inFlight[key] = deferred
-                true
+                cacheGeneration to true
             }
         }
         if (!shouldExecute) {
@@ -87,13 +87,16 @@ class UrlScanRepository(
             val outcome = api.scanUrl(cleaned, includeAi)
             val finalResult = applySafetyFloor(cleaned, outcome)
 
-            // Do not cache temporary backend-unavailable warnings so retries hit the server.
+            // Do not cache temporary backend-unavailable warnings so retries hit the server,
+            // and never repopulate cache entries from scans started before clearCache().
             if (!finalResult.isBackendUnavailable) {
                 mutex.withLock {
-                    cache[key] = CacheEntry(
-                        result = finalResult,
-                        expiresAtMs = clockMs() + ttlMs,
-                    )
+                    if (cacheGeneration == effectiveGeneration) {
+                        cache[key] = CacheEntry(
+                            result = finalResult,
+                            expiresAtMs = clockMs() + ttlMs,
+                        )
+                    }
                 }
             }
 
@@ -118,6 +121,7 @@ class UrlScanRepository(
 
     suspend fun clearCache() {
         mutex.withLock {
+            cacheGeneration++
             cache.clear()
         }
     }

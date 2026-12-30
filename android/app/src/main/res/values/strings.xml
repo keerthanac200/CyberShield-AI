@@ -29,11 +29,11 @@
     <string name="home_stats_loading">Preparing your security dashboard…</string>
     <string name="home_stats_offline">Backend unavailable — connect to the internet to load live statistics.</string>
     <string name="home_stats_error">Could not load live statistics right now.</string>
-    <string name="home_stats_partial_note">Total scanned is exact from the server; action breakdown is unavailable because more than 500 records exist.</string>
     <string name="stat_websites_scanned">Websites Scanned</string>
-    <string name="stat_safe_websites">Safe Websites</string>
-    <string name="stat_suspicious_websites">Suspicious Websites</string>
-    <string name="stat_blocked_threats">Blocked Threats</string>
+    <string name="stat_safe_websites">Low Risk</string>
+    <string name="stat_suspicious_websites">Medium Risk</string>
+    <string name="stat_blocked_threats">High / Critical Risk</string>
+    <string name="stat_average_risk_score">Average Risk Score</string>
     <string name="home_quick_actions_title">Quick Actions</string>
     <string name="qa_browse_title">Browse Securely</string>
     <string name="qa_browse_desc">Pre-load URL scanning</string>
@@ -70,7 +70,7 @@
     <string name="label_file_name">File name</string>
     <string name="label_source_site">Source website</string>
     <string name="label_download_url">Download URL</string>
-    <string name="apk_security_warning">Android APK/XAPK files can contain malware or steal OTPs and banking credentials. Only download from official, trusted sources. CyberShield Browser will NEVER install this file automatically.</string>
+    <string name="apk_security_warning">Android package files (APK/XAPK/APKS/APKM) can contain malware or steal OTPs and banking credentials. Only download from official, trusted sources. CyberShield Browser will NEVER install this file automatically.</string>
     <string name="executable_security_warning">This link points to an executable or script file that may be harmful. Download only if you trust the source completely.</string>
     <string name="unverified_download_warning">This download URL triggered a warning or could not be verified. Proceed only if you trust the source.</string>
     <string name="action_cancel">Cancel</string>
@@ -121,7 +121,7 @@
     <string name="settings_appearance_desc">Choose how CyberShield AI looks. Your selection is saved on this device.</string>
     <string name="settings_security_title">Browser Security</string>
     <string name="settings_privacy_title">Privacy &amp; Data Protection</string>
-    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting or fetching submitted links. Query parameters, fragments, passwords, OTPs, PINs, CVVs, emails, phone numbers, and UPI IDs are redacted before Gemini processing or saving history. Each installation uses a random anonymous device identifier (not an account login).</string>
+    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting submitted links. The Android app submits URL scans and chatbot questions; message and screenshot analysis are available on the web app. Known sensitive patterns (such as query parameters, OTPs, passwords, PINs, CVVs, emails, phones, and UPI IDs) are redacted before Gemini processing or saving history, though pattern-based redaction cannot guarantee catching every personal detail. Each installation uses a random anonymous device UUID (not an account login).</string>
     <string name="privacy_centre_title">Privacy Centre</string>
     <string name="privacy_centre_subtitle">How CyberShield AI handles your data</string>
     <string name="action_open_privacy_centre">Open Privacy Centre</string>

@@ -92,6 +92,20 @@ kotlin {
   jvmToolchain(21)
 }
 
+// Fail fast if a release packaging task is invoked without signing credentials
+// so release builds can never silently emit an unsigned APK/AAB.
+gradle.taskGraph.whenReady {
+  val releasePackagingTask = Regex("^(assemble|bundle|package).*Release$", RegexOption.IGNORE_CASE)
+  val buildsReleaseArtifact = allTasks.any { releasePackagingTask.matches(it.name) }
+  if (buildsReleaseArtifact && !hasReleaseSigning) {
+    throw GradleException(
+      "Release signing configuration is missing. Provide CYBERSHIELD_STORE_FILE, " +
+        "CYBERSHIELD_STORE_PASSWORD, CYBERSHIELD_KEY_ALIAS, and CYBERSHIELD_KEY_PASSWORD " +
+        "or configure the gitignored android/keystore.properties file.",
+    )
+  }
+}
+
 dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)

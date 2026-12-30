@@ -185,18 +185,7 @@ class HttpReportsClient(
                     ReportsOutcome.Success(parsed)
                 }
 
-                HttpURLConnection.HTTP_NOT_FOUND -> ReportsOutcome.NotFound(
-                    "This report was not found or has already been deleted.",
-                )
-
-                HttpURLConnection.HTTP_UNAVAILABLE -> ReportsOutcome.ServiceUnavailable(
-                    "Report storage is temporarily unavailable. Please try again shortly.",
-                )
-
-                else -> ReportsOutcome.Error(
-                    httpCode = statusCode,
-                    message = "Reports service returned HTTP $statusCode.",
-                )
+                else -> mapReportsHttpError(statusCode, connection.getHeaderField("Retry-After"))
             }
         } catch (_: SocketTimeoutException) {
             ReportsOutcome.Timeout(
@@ -253,4 +242,37 @@ class HttpReportsClient(
         const val DEFAULT_READ_TIMEOUT_MS = 25_000
         private const val MAX_RESPONSE_BYTES = 256 * 1024
     }
+}
+
+internal fun mapReportsHttpError(
+    statusCode: Int,
+    retryAfterHeader: String?,
+    now: java.time.Instant = java.time.Instant.now(),
+): ReportsOutcome<Nothing> = when (statusCode) {
+    HttpURLConnection.HTTP_NOT_FOUND -> ReportsOutcome.NotFound(
+        "This report was not found or has already been deleted.",
+    )
+
+    HttpURLConnection.HTTP_UNAVAILABLE -> ReportsOutcome.ServiceUnavailable(
+        "Report storage is temporarily unavailable. Please try again shortly.",
+    )
+
+    HttpErrorUtils.HTTP_TOO_MANY_REQUESTS -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_TOO_MANY_REQUESTS,
+        message = HttpErrorUtils.formatRateLimitMessage(
+            serviceName = "CyberShield reports service",
+            retryAfterHeader = retryAfterHeader,
+            now = now,
+        ),
+    )
+
+    HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE,
+        message = "This request is too large for the reports service. Please narrow your request and try again.",
+    )
+
+    else -> ReportsOutcome.Error(
+        httpCode = statusCode,
+        message = "Reports service returned HTTP $statusCode.",
+    )
 }

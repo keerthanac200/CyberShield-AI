@@ -40,7 +40,7 @@ object UrlPolicy {
         "geo",
     )
 
-    private val HIGH_RISK_APK_EXTENSIONS = listOf(".apk", ".xapk")
+    private val HIGH_RISK_APK_EXTENSIONS = listOf(".apk", ".xapk", ".apks", ".apkm")
     private val EXPLICIT_SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
     private val HOST_PORT_REGEX = Regex("^[A-Za-z0-9.-]+:\\d{1,5}(?:[/?#].*)?$")
     private val DOMAIN_LIKE_REGEX = Regex("^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#].*)?$")
@@ -87,7 +87,7 @@ object UrlPolicy {
             }
             if (!HOST_PORT_REGEX.matches(cleaned)) {
                 return if (scheme in ALLOWED_SCHEMES) {
-                    InputResolution.LoadUrl(cleaned)
+                    checkNavigationScheme(cleaned)
                 } else {
                     InputResolution.Blocked(
                         "Blocked unrecognized '$scheme:' link for your safety.",
@@ -98,7 +98,7 @@ object UrlPolicy {
         }
 
         if (cleaned.startsWith("//")) {
-            return InputResolution.LoadUrl("https:$cleaned")
+            return checkNavigationScheme("https:$cleaned")
         }
 
         if (!cleaned.contains(' ') && (HOST_PORT_REGEX.matches(cleaned) || DOMAIN_LIKE_REGEX.matches(cleaned))) {
@@ -120,7 +120,7 @@ object UrlPolicy {
 
         val scheme = extractScheme(cleaned)
         return when {
-            scheme in ALLOWED_SCHEMES -> InputResolution.LoadUrl(cleaned)
+            scheme in ALLOWED_SCHEMES -> validateHttpAuthority(cleaned, scheme)
             scheme in BLOCKED_SCHEMES -> InputResolution.Blocked(
                 "Blocked unsafe '$scheme:' navigation inside CyberShield Browser.",
                 scheme,
@@ -135,6 +135,98 @@ object UrlPolicy {
             )
         }
     }
+
+    /**
+     * Validates authority, host, and port for HTTP/HTTPS URLs without rejecting
+     * valid internationalized domain names (IDNs) or bracketed IPv6 literals.
+     */
+    private fun validateHttpAuthority(url: String, scheme: String): InputResolution {
+        val schemePrefixEnd = url.indexOf("://")
+        if (schemePrefixEnd < 0) {
+            return InputResolution.Blocked("Blocked malformed '$scheme:' navigation target.", scheme)
+        }
+
+        val afterScheme = url.substring(schemePrefixEnd + 3)
+        val authorityEnd = afterScheme.indexOfAny(charArrayOf('/', '?', '#')).let {
+            if (it >= 0) it else afterScheme.length
+        }
+        val rawAuthority = afterScheme.substring(0, authorityEnd)
+        if (rawAuthority.isEmpty() || rawAuthority.contains('\\') || rawAuthority.any(Char::isWhitespace)) {
+            return InputResolution.Blocked(
+                "Blocked malformed or ambiguous navigation authority.",
+                scheme,
+            )
+        }
+
+        val hostPort = if (rawAuthority.contains('@')) {
+            rawAuthority.substringAfterLast('@')
+        } else {
+            rawAuthority
+        }
+        if (hostPort.isEmpty()) {
+            return InputResolution.Blocked("Blocked navigation target with empty host.", scheme)
+        }
+
+        val host: String
+        val portToken: String?
+        if (hostPort.startsWith('[')) {
+            val closeBracket = hostPort.indexOf(']')
+            if (closeBracket <= 1) {
+                return InputResolution.Blocked("Blocked malformed IPv6 host in navigation target.", scheme)
+            }
+            host = hostPort.substring(1, closeBracket)
+            val remainder = hostPort.substring(closeBracket + 1)
+            portToken = when {
+                remainder.isEmpty() -> null
+                remainder.startsWith(':') -> remainder.substring(1)
+                else -> return InputResolution.Blocked("Blocked malformed authority in navigation target.", scheme)
+            }
+            if (host.isBlank() || host.any { it == '\\' || it.isWhitespace() }) {
+                return InputResolution.Blocked("Blocked invalid IPv6 host in navigation target.", scheme)
+            }
+        } else {
+            val firstColon = hostPort.indexOf(':')
+            val lastColon = hostPort.lastIndexOf(':')
+            if (firstColon != lastColon) {
+                return InputResolution.Blocked("Blocked malformed authority in navigation target.", scheme)
+            }
+            if (firstColon >= 0) {
+                host = hostPort.substring(0, firstColon)
+                portToken = hostPort.substring(firstColon + 1)
+            } else {
+                host = hostPort
+                portToken = null
+            }
+            if (!isValidHostToken(host)) {
+                return InputResolution.Blocked("Blocked invalid host in navigation target.", scheme)
+            }
+        }
+
+        if (portToken != null) {
+            if (portToken.isEmpty() || portToken.any { it !in '0'..'9' }) {
+                return InputResolution.Blocked("Blocked malformed port in navigation target.", scheme)
+            }
+            val port = portToken.toIntOrNull()
+            if (port == null || port !in 1..65535) {
+                return InputResolution.Blocked("Blocked out-of-range port in navigation target.", scheme)
+            }
+        }
+
+        return InputResolution.LoadUrl(url)
+    }
+
+    private fun isValidHostToken(host: String): Boolean {
+        if (host.isEmpty() || host.startsWith('.') || host.endsWith('.') || host.contains("..")) {
+            return false
+        }
+        return host.none { ch ->
+            ch.isWhitespace() || ch in INVALID_HOST_CHARS
+        }
+    }
+
+    private val INVALID_HOST_CHARS: Set<Char> = setOf(
+        '/', '\\', '@', '?', '#', '<', '>', '"', '{', '}', '|', '^', '`', '[', ']',
+    )
 
     fun isApkDownloadUrl(url: String): Boolean {
         val lowerPath = try {

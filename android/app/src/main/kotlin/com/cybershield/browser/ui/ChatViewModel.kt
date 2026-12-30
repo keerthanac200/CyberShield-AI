@@ -43,9 +43,10 @@ class ChatViewModel(
 
     private var nextId = 1L
     private var activeJob: Job? = null
+    private var pendingFailedUserMessageId: Long? = null
 
     fun onInputChanged(value: String) {
-        if (value.length <= ChatJson.MAX_MESSAGE_LENGTH) {
+        if (ChatJson.codePointCount(value) <= ChatJson.MAX_MESSAGE_LENGTH) {
             _uiState.update { it.copy(input = value) }
         }
     }
@@ -65,11 +66,13 @@ class ChatViewModel(
     fun retryLastFailed() {
         val prompt = _uiState.value.lastFailedPrompt ?: return
         if (_uiState.value.isSending) return
-        dispatchToBackend(prompt, appendUserBubble = false)
+        val failedId = pendingFailedUserMessageId ?: return
+        dispatchToBackend(prompt, userMessageId = failedId)
     }
 
     fun clearConversation() {
         activeJob?.cancel()
+        pendingFailedUserMessageId = null
         _uiState.value = ChatUiState()
     }
 
@@ -78,12 +81,24 @@ class ChatViewModel(
     }
 
     private fun sendMessage(text: String) {
-        val trimmed = text.take(ChatJson.MAX_MESSAGE_LENGTH)
-        _uiState.update {
-            it.copy(
+        val trimmed = ChatJson.truncateCodePoints(text.trim(), ChatJson.MAX_MESSAGE_LENGTH)
+        if (trimmed.isEmpty()) return
+
+        // Drop any unanswered failed trailing user bubble so conversation history
+        // never contains consecutive user turns while preserving earlier exchanges.
+        val staleFailedId = pendingFailedUserMessageId
+        pendingFailedUserMessageId = null
+        val newUserId = nextId++
+        _uiState.update { current ->
+            val baseMessages = if (staleFailedId != null) {
+                current.messages.filterNot { it.id == staleFailedId }
+            } else {
+                current.messages
+            }
+            current.copy(
                 input = "",
-                messages = it.messages + ChatMessageItem(
-                    id = nextId++,
+                messages = baseMessages + ChatMessageItem(
+                    id = newUserId,
                     isUser = true,
                     text = trimmed,
                 ),
@@ -92,13 +107,13 @@ class ChatViewModel(
                 lastFailedPrompt = null,
             )
         }
-        dispatchToBackend(trimmed, appendUserBubble = false)
+        dispatchToBackend(trimmed, userMessageId = newUserId)
     }
 
-    private fun dispatchToBackend(prompt: String, appendUserBubble: Boolean) {
+    private fun dispatchToBackend(prompt: String, userMessageId: Long) {
         activeJob?.cancel()
         val priorHistory = _uiState.value.messages
-            .dropLast(if (!appendUserBubble) 1 else 0)
+            .filterNot { it.id == userMessageId }
             .takeLast(ChatJson.MAX_HISTORY_ITEMS)
             .map { ChatHistoryTurn(role = if (it.isUser) "user" else "assistant", content = it.text) }
 
@@ -113,43 +128,55 @@ class ChatViewModel(
 
         activeJob = viewModelScope.launch {
             when (val outcome = api.sendMessage(prompt, priorHistory)) {
-                is ChatOutcome.Success -> _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        messages = it.messages + ChatMessageItem(
-                            id = nextId++,
-                            isUser = false,
-                            text = outcome.reply.reply,
-                            replyMeta = outcome.reply,
-                        ),
-                    )
+                is ChatOutcome.Success -> {
+                    pendingFailedUserMessageId = null
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            messages = it.messages + ChatMessageItem(
+                                id = nextId++,
+                                isUser = false,
+                                text = outcome.reply.reply,
+                                replyMeta = outcome.reply,
+                            ),
+                        )
+                    }
                 }
 
-                is ChatOutcome.Offline -> _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        isOffline = true,
-                        errorMessage = outcome.message,
-                        lastFailedPrompt = prompt,
-                    )
+                is ChatOutcome.Offline -> {
+                    pendingFailedUserMessageId = userMessageId
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            isOffline = true,
+                            errorMessage = outcome.message,
+                            lastFailedPrompt = prompt,
+                        )
+                    }
                 }
 
-                is ChatOutcome.Timeout -> _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        isOffline = false,
-                        errorMessage = outcome.message,
-                        lastFailedPrompt = prompt,
-                    )
+                is ChatOutcome.Timeout -> {
+                    pendingFailedUserMessageId = userMessageId
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            isOffline = false,
+                            errorMessage = outcome.message,
+                            lastFailedPrompt = prompt,
+                        )
+                    }
                 }
 
-                is ChatOutcome.Error -> _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        isOffline = false,
-                        errorMessage = outcome.message,
-                        lastFailedPrompt = prompt,
-                    )
+                is ChatOutcome.Error -> {
+                    pendingFailedUserMessageId = userMessageId
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            isOffline = false,
+                            errorMessage = outcome.message,
+                            lastFailedPrompt = prompt,
+                        )
+                    }
                 }
             }
         }

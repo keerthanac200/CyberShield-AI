@@ -37,4 +37,5 @@ data class BrowserUiState(
     val blockedResult: UrlScanResult? = null,
     val securityNotice: String? = null,
     val isNoticeError: Boolean = false,
+    val isClearingBrowsingData: Boolean = false,
 )

@@ -59,4 +59,34 @@ class ChatModelsTest {
         assertNull(ChatJson.parseResponseJson("""{"success":true,"topic":"general_safety"}"""))
         assertNull(ChatJson.parseResponseJson("{not json"))
     }
+
+    @Test
+    fun truncateCodePoints_neverSplitsSurrogatePairsAndPreservesIndicText() {
+        val emoji = "\uD83D\uDEE1" // 🛡️ base shield emoji (2 UTF-16 code units, 1 code point)
+        val boundaryInput = "a".repeat(999) + emoji + "b"
+        val truncated = ChatJson.truncateCodePoints(boundaryInput, 1000)
+        assertEquals(1000, ChatJson.codePointCount(truncated))
+        assertTrue(truncated.endsWith(emoji))
+        // Must have zero lone high/low surrogates anywhere.
+        var i = 0
+        while (i < truncated.length) {
+            val ch = truncated[i]
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(i + 1 < truncated.length && Character.isLowSurrogate(truncated[i + 1]))
+                i += 2
+            } else {
+                assertTrue(!Character.isLowSurrogate(ch))
+                i++
+            }
+        }
+
+        // Preserve Kannada, Hindi, Tamil, Telugu, and mixed-language text intact.
+        val multilingual = "OTP ಯಾರಿಗೂ ಕೊಡಬೇಡಿ | ओटीपी किसी को न दें | OTP யாருக்கும் கொடுக்க வேண்டாம் | OTP ఎవరికీ ఇవ్వకండి — Stay safe $emoji"
+        val json = ChatJson.buildRequestJson(multilingual)
+        assertTrue(json.contains("ಯಾರಿಗೂ"))
+        assertTrue(json.contains("ओटीपी"))
+        assertTrue(json.contains("யாருக்கும்"))
+        assertTrue(json.contains("ఎవరికీ"))
+        assertTrue(json.contains(emoji))
+    }
 }

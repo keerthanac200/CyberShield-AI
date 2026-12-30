@@ -1,12 +1,16 @@
 package com.cybershield.browser.security
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -15,6 +19,8 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Applies hardened security defaults to the browser WebView.
@@ -51,18 +57,146 @@ fun configureSecureWebView(webView: WebView) {
 }
 
 /**
- * Clears local WebView browsing data (cookies, WebStorage, cache, form data, and history).
+ * Result of clearing local WebView browsing data.
+ *
+ * [hadCookies] mirrors Android's `CookieManager.removeAllCookies` boolean
+ * (`false` means no cookies existed to remove, which is still a success).
  */
-fun clearSecureWebViewData(webView: WebView?) {
-    CookieManager.getInstance().apply {
-        removeAllCookies(null)
-        flush()
+data class ClearWebViewDataResult(
+    val success: Boolean,
+    val hadCookies: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+/**
+ * Coordinates local WebView data clearing so `flushCookies()` and `onComplete()`
+ * run strictly after asynchronous cookie removal completes, at most once.
+ *
+ * Non-cookie clearing errors are recorded without aborting cookie removal.
+ */
+internal fun executeCookieAndDataClear(
+    clearNonCookieData: () -> Unit,
+    removeAllCookies: (onRemoved: (Boolean) -> Unit) -> Unit,
+    flushCookies: () -> Unit,
+    onComplete: (ClearWebViewDataResult) -> Unit,
+) {
+    val completed = AtomicBoolean(false)
+    var firstError: Throwable? = null
+
+    fun finish(result: ClearWebViewDataResult) {
+        if (completed.compareAndSet(false, true)) {
+            onComplete(result)
+        }
     }
-    WebStorage.getInstance().deleteAllData()
-    webView?.apply {
-        clearCache(true)
-        clearHistory()
-        clearFormData()
+
+    try {
+        clearNonCookieData()
+    } catch (t: Throwable) {
+        firstError = t
+    }
+
+    try {
+        removeAllCookies { removed ->
+            if (!completed.compareAndSet(false, true)) {
+                return@removeAllCookies
+            }
+            try {
+                flushCookies()
+            } catch (t: Throwable) {
+                if (firstError == null) firstError = t
+            }
+            val err = firstError
+            if (err == null) {
+                onComplete(ClearWebViewDataResult(success = true, hadCookies = removed))
+            } else {
+                onComplete(
+                    ClearWebViewDataResult(
+                        success = false,
+                        hadCookies = removed,
+                        errorMessage = err.message?.takeIf(String::isNotBlank)
+                            ?: "Unable to clear all local browsing data.",
+                    ),
+                )
+            }
+        }
+    } catch (t: Throwable) {
+        val err = firstError ?: t
+        finish(
+            ClearWebViewDataResult(
+                success = false,
+                hadCookies = false,
+                errorMessage = err.message?.takeIf(String::isNotBlank)
+                    ?: "Unable to clear cookies and local browsing data.",
+            ),
+        )
+    }
+}
+
+/**
+ * Clears local WebView browsing data (cache, history, form data, WebStorage,
+ * geolocation permissions, WebView database / HTTP auth credentials, and cookies).
+ *
+ * Runs WebView operations on the main thread and calls `CookieManager.flush()`
+ * strictly inside the `removeAllCookies` completion callback.
+ */
+@Suppress("DEPRECATION")
+fun clearSecureWebViewData(
+    context: Context,
+    webView: WebView?,
+    onComplete: (ClearWebViewDataResult) -> Unit,
+) {
+    val appContext = context.applicationContext
+    val mainHandler = Handler(Looper.getMainLooper())
+    val runOnMain: (() -> Unit) -> Unit = { action ->
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
+        }
+    }
+
+    runOnMain {
+        executeCookieAndDataClear(
+            clearNonCookieData = {
+                var firstError: Throwable? = null
+                fun runStep(block: () -> Unit) {
+                    try {
+                        block()
+                    } catch (t: Throwable) {
+                        if (firstError == null) firstError = t
+                    }
+                }
+
+                runStep {
+                    webView?.apply {
+                        stopLoading()
+                        clearCache(true)
+                        clearHistory()
+                        clearFormData()
+                    }
+                }
+                runStep { WebStorage.getInstance().deleteAllData() }
+                runStep { GeolocationPermissions.getInstance().clearAll() }
+                runStep {
+                    WebViewDatabase.getInstance(appContext).apply {
+                        clearHttpAuthUsernamePassword()
+                        clearFormData()
+                    }
+                }
+
+                firstError?.let { throw it }
+            },
+            removeAllCookies = { onRemoved ->
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeAllCookies { removed ->
+                    runOnMain { onRemoved(removed) }
+                }
+            },
+            flushCookies = {
+                CookieManager.getInstance().flush()
+            },
+            onComplete = onComplete,
+        )
     }
 }
 
@@ -88,11 +222,31 @@ interface SafeWebViewCallbacks {
     fun onSslErrorBlocked(url: String, primaryError: Int = -1)
     fun onLoadError(description: String, failingUrl: String = "")
     fun onScriptLoadError(hint: String) {}
+    fun onRenderProcessGone(didCrash: Boolean) {}
+}
+
+/**
+ * Evaluates WebView navigation requests safely:
+ * - Main-frame requests pass through full pre-load scanning and redirect checks.
+ * - Subframe (`<iframe>`) requests are NOT sent to the backend scanner, but unsafe
+ *   or external URI schemes are blocked locally via [UrlPolicy].
+ */
+internal fun handleWebViewNavigationRequest(
+    url: String?,
+    isForMainFrame: Boolean,
+    isRedirect: Boolean,
+    callbacks: SafeWebViewCallbacks,
+): Boolean {
+    if (url == null) return true
+    if (!isForMainFrame) {
+        return UrlPolicy.checkNavigationScheme(url) is UrlPolicy.InputResolution.Blocked
+    }
+    return callbacks.shouldInterceptNavigation(url, isRedirect = isRedirect)
 }
 
 /**
  * Hardened WebViewClient enforcing pre-load URL scanning and redirect re-checks:
- * - Blocks dangerous/external URI schemes locally before scanning.
+ * - Blocks dangerous/external URI schemes locally before scanning (including iframes).
  * - Halts every unapproved top-level navigation and redirect until scanned.
  * - Cancels ALL TLS/SSL certificate errors unconditionally.
  */
@@ -101,11 +255,15 @@ class SafeWebViewClient(
 ) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        if (request == null || !request.isForMainFrame) {
+        if (request == null) {
             return false
         }
-        val targetUrl = request.url?.toString() ?: return true
-        return callbacks.shouldInterceptNavigation(targetUrl, isRedirect = request.isRedirect)
+        return handleWebViewNavigationRequest(
+            url = request.url?.toString(),
+            isForMainFrame = request.isForMainFrame,
+            isRedirect = request.isRedirect,
+            callbacks = callbacks,
+        )
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -152,6 +310,15 @@ class SafeWebViewClient(
             val failingUrl = request.url?.toString().orEmpty()
             callbacks.onLoadError(description, failingUrl)
         }
+    }
+
+    override fun onRenderProcessGone(
+        view: WebView?,
+        detail: RenderProcessGoneDetail?,
+    ): Boolean {
+        // Prevent the host app process from terminating when the WebView renderer stops.
+        callbacks.onRenderProcessGone(detail?.didCrash() == true)
+        return true
     }
 }
 

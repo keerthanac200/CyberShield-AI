@@ -51,7 +51,11 @@ object DownloadPolicy {
         val cleanMime = mimeType.substringBefore(';').trim().lowercase()
         if (cleanMime == APK_MIME_TYPE) return true
         val lowerName = fileName.lowercase()
-        if (lowerName.endsWith(".apk") || lowerName.endsWith(".xapk")) return true
+        if (lowerName.endsWith(".apk") ||
+            lowerName.endsWith(".xapk") ||
+            lowerName.endsWith(".apks") ||
+            lowerName.endsWith(".apkm")
+        ) return true
         return UrlPolicy.isApkDownloadUrl(url)
     }
 
@@ -66,8 +70,144 @@ object DownloadPolicy {
         return RISKY_EXECUTABLE_EXTENSIONS.any { pathLower.endsWith(it) }
     }
 
+    private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+
+    fun isRedirectStatus(statusCode: Int): Boolean = statusCode in REDIRECT_STATUS_CODES
+
+    /**
+     * Strictly validates a download URL or redirect target:
+     * - Rejects empty, malformed, control-char, or BiDi-spoofed URLs.
+     * - Enforces `UrlPolicy.checkNavigationScheme()` (blocks dangerous/external schemes).
+     * - Requires HTTPS strictly (rejects HTTP and HTTP downgrades).
+     * - Requires a non-empty valid host and valid port (if present), and rejects `\` in authority.
+     */
+    fun validateDownloadUrl(url: String): UrlPolicy.InputResolution {
+        val cleaned = url.trim()
+        if (cleaned.isEmpty() || UrlPolicy.containsUnsafeControlChars(cleaned)) {
+            return UrlPolicy.InputResolution.Blocked("Download blocked: malformed or unsafe URL.", "")
+        }
+
+        val schemeCheck = UrlPolicy.checkNavigationScheme(cleaned)
+        if (schemeCheck is UrlPolicy.InputResolution.Blocked) {
+            return schemeCheck
+        }
+
+        val scheme = UrlPolicy.extractScheme(cleaned)
+        if (scheme != "https") {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: only encrypted HTTPS download URLs are permitted.",
+                scheme,
+            )
+        }
+
+        val schemeIdx = cleaned.indexOf("://")
+        if (schemeIdx < 0) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: malformed HTTPS URL.",
+                scheme,
+            )
+        }
+        val afterScheme = cleaned.substring(schemeIdx + 3)
+        val authorityEnd = afterScheme.indexOfAny(charArrayOf('/', '?', '#')).let {
+            if (it >= 0) it else afterScheme.length
+        }
+        val rawAuthority = afterScheme.substring(0, authorityEnd)
+        if (rawAuthority.isEmpty() || rawAuthority.contains('\\') || rawAuthority.any(Char::isWhitespace)) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: invalid or ambiguous download host.",
+                scheme,
+            )
+        }
+
+        val uri = try {
+            URI(cleaned)
+        } catch (_: Exception) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: malformed download URL.",
+                scheme,
+            )
+        }
+
+        if (!uri.scheme.equals("https", ignoreCase = true)) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: only encrypted HTTPS download URLs are permitted.",
+                uri.scheme.orEmpty().lowercase(),
+            )
+        }
+        val host = uri.host
+        if (host.isNullOrBlank()) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: download URL is missing a valid host.",
+                "https",
+            )
+        }
+        if (uri.port != -1 && uri.port !in 1..65535) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: invalid port in download URL.",
+                "https",
+            )
+        }
+
+        return UrlPolicy.InputResolution.LoadUrl(cleaned)
+    }
+
+    /**
+     * Resolves an HTTP `Location` header relative to [currentUrl] and validates the result.
+     */
+    fun resolveRedirectUrl(
+        currentUrl: String,
+        locationHeader: String?,
+    ): UrlPolicy.InputResolution {
+        val rawLocation = locationHeader?.trim().orEmpty()
+        if (rawLocation.isEmpty() || UrlPolicy.containsUnsafeControlChars(rawLocation)) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: redirect response had a missing or unsafe Location header.",
+                "",
+            )
+        }
+
+        // Check explicit schemes before URI resolution so unsafe schemes never slip through.
+        val explicitScheme = UrlPolicy.extractScheme(rawLocation)
+        if (explicitScheme.isNotEmpty() && explicitScheme != "https") {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: redirect to non-HTTPS '$explicitScheme:' destination is not permitted.",
+                explicitScheme,
+            )
+        }
+
+        val resolved = try {
+            URI(currentUrl.trim()).resolve(rawLocation).toString()
+        } catch (_: Exception) {
+            return UrlPolicy.InputResolution.Blocked(
+                "Download blocked: malformed redirect destination.",
+                "",
+            )
+        }
+
+        return validateDownloadUrl(resolved)
+    }
+
+    /**
+     * Canonical key for redirect-loop detection (lowercase scheme/host, omit default port 443).
+     */
+    fun canonicalDownloadUrl(url: String): String {
+        val trimmed = url.trim()
+        return try {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            val port = if (uri.port == -1 || (scheme == "https" && uri.port == 443)) "" else ":${uri.port}"
+            val userInfo = uri.rawUserInfo?.let { "$it@" }.orEmpty()
+            val path = uri.rawPath.orEmpty().ifEmpty { "/" }
+            val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+            "$scheme://$userInfo$host$port$path$query"
+        } catch (_: Exception) {
+            trimmed
+        }
+    }
+
     fun isSupportedDownloadScheme(url: String): Boolean =
-        UrlPolicy.checkNavigationScheme(url) is UrlPolicy.InputResolution.LoadUrl
+        validateDownloadUrl(url) is UrlPolicy.InputResolution.LoadUrl
 
     fun sanitizeFileName(
         url: String,
@@ -107,7 +247,9 @@ object DownloadPolicy {
         val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
         return if (cleanMime == APK_MIME_TYPE &&
             !finalName.lowercase().endsWith(".apk") &&
-            !finalName.lowercase().endsWith(".xapk")
+            !finalName.lowercase().endsWith(".xapk") &&
+            !finalName.lowercase().endsWith(".apks") &&
+            !finalName.lowercase().endsWith(".apkm")
         ) {
             "$finalName.apk"
         } else {
@@ -131,9 +273,9 @@ object DownloadPolicy {
         isApkOrXapk: Boolean,
         isRiskyExecutable: Boolean,
     ): DownloadDecision {
-        val schemeCheck = UrlPolicy.checkNavigationScheme(url)
-        if (schemeCheck is UrlPolicy.InputResolution.Blocked) {
-            return DownloadDecision.Block(schemeCheck.reason)
+        val urlCheck = validateDownloadUrl(url)
+        if (urlCheck is UrlPolicy.InputResolution.Blocked) {
+            return DownloadDecision.Block(urlCheck.reason)
         }
 
         if (scanResult.action == ScanAction.BLOCK) {

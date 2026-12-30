@@ -5,6 +5,7 @@ import com.cybershield.browser.data.UrlScanJson
 import com.cybershield.browser.data.UrlScanOutcome
 import com.cybershield.browser.data.UrlScanRepository
 import com.cybershield.browser.data.UrlScanResult
+import com.cybershield.browser.security.ClearWebViewDataResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -551,6 +552,232 @@ class BrowserViewModelTest {
             assertNotNull(vm.uiState.value.blockedResult)
             assertNull(vm.uiState.value.pendingLoad)
         }
+    }
+
+    @Test
+    fun clearSessionData_resetsStateRemovesApprovedWarnUrlsAndClearsScanCache() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                if (url.contains("warn.example")) {
+                    UrlScanOutcome.Success(resultFor(ScanAction.WARN, 40, url))
+                } else {
+                    UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+                }
+            }),
+        )
+        vm.setDefaultBrowserStatus(true)
+
+        // Confirm a WARN URL so it is added to userConfirmedWarnCanonicals and scan cache.
+        vm.submitAddress("https://warn.example/page")
+        advanceUntilIdle()
+        assertEquals(1, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+        vm.proceedPastWarning()
+        vm.onTitleChanged("Warning Site")
+        vm.updateHistoryState(canGoBack = true, canGoForward = true)
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        assertFalse(vm.shouldInterceptNavigation("https://warn.example/page", isRedirect = false))
+
+        // Wipe session data and scan cache.
+        vm.clearSessionData()
+        val cleared = vm.uiState.value
+        assertTrue(cleared.isHome)
+        assertTrue(cleared.isDefaultBrowser)
+        assertEquals("", cleared.currentUrl)
+        assertEquals("", cleared.addressInput)
+        assertEquals("", cleared.pageTitle)
+        assertFalse(cleared.canGoBack)
+        assertFalse(cleared.canGoForward)
+        assertNull(cleared.pendingLoad)
+        assertNull(cleared.pendingWarning)
+        assertNull(cleared.blockedResult)
+        assertNull(cleared.lastScanAction)
+        assertNull(cleared.lastScanScore)
+        assertNull(cleared.securityNotice)
+
+        // Previously approved WARN URL must be intercepted, freshly scanned, and warned again.
+        assertTrue(vm.shouldInterceptNavigation("https://warn.example/page", isRedirect = false))
+        advanceUntilIdle()
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
+    @Test
+    fun clearBrowsingData_preventsDuplicateRunsAndHandlesSyncErrorSafely() = runTest(testDispatcher) {
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            }),
+        )
+        var clearCalls = 0
+        var pendingDone: ((ClearWebViewDataResult) -> Unit)? = null
+        val completions = mutableListOf<ClearWebViewDataResult>()
+
+        vm.clearBrowsingData(
+            clearWebView = { onDone ->
+                clearCalls++
+                pendingDone = onDone
+            },
+            onComplete = { completions.add(it) },
+        )
+        assertTrue(vm.uiState.value.isClearingBrowsingData)
+        // Second invocation while first is still running must be ignored.
+        vm.clearBrowsingData(
+            clearWebView = { onDone ->
+                clearCalls++
+                onDone(ClearWebViewDataResult(success = true))
+            },
+            onComplete = { completions.add(it) },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, clearCalls)
+        assertTrue(completions.isEmpty())
+
+        pendingDone!!.invoke(ClearWebViewDataResult(success = true, hadCookies = true))
+        assertFalse(vm.uiState.value.isClearingBrowsingData)
+        assertEquals(1, completions.size)
+        assertTrue(completions[0].success)
+
+        // Synchronous exception in clearWebView must reset busy flag and report error.
+        vm.clearBrowsingData(
+            clearWebView = { throw IllegalStateException("WebView unavailable") },
+            onComplete = { completions.add(it) },
+        )
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isClearingBrowsingData)
+        assertEquals(2, completions.size)
+        assertFalse(completions[1].success)
+        assertEquals("WebView unavailable", completions[1].errorMessage)
+    }
+
+    @Test
+    fun backAndForwardNavigation_preservesHistoryWithoutReloadOrRescan() = runTest(testDispatcher) {
+        val scanned = mutableListOf<String>()
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanned.add(url)
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            }),
+        )
+        val commands = mutableListOf<WebViewCommand>()
+        val collector = launch { vm.commands.collect { commands.add(it) } }
+
+        // Visit page A, then page B.
+        vm.submitAddress("https://a.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://a.example/", canGoBack = false, canGoForward = false)
+
+        vm.submitAddress("https://b.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://b.example/", canGoBack = true, canGoForward = false)
+        assertEquals(listOf("https://a.example/", "https://b.example/"), scanned)
+
+        // Go Back to A: must NOT stopLoading(), must NOT queue loadUrl(), must NOT rescan.
+        vm.goBack()
+        advanceUntilIdle()
+        vm.setPendingHistoryTarget("https://a.example/")
+        assertTrue(commands.last() is WebViewCommand.GoBack)
+        assertFalse(vm.onPageStartedIntercept("https://a.example/"))
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingLoad)
+        assertEquals("https://a.example/", vm.uiState.value.currentUrl)
+        assertEquals(ScanAction.ALLOW, vm.uiState.value.lastScanAction)
+        assertEquals(2, scanned.size)
+        vm.onPageFinished("https://a.example/", canGoBack = false, canGoForward = true)
+        assertTrue(vm.uiState.value.canGoForward)
+
+        // Go Forward to B: must NOT stopLoading(), must NOT queue loadUrl(), must NOT rescan.
+        vm.goForward()
+        advanceUntilIdle()
+        vm.setPendingHistoryTarget("https://b.example/")
+        assertTrue(commands.last() is WebViewCommand.GoForward)
+        assertFalse(vm.onPageStartedIntercept("https://b.example/"))
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingLoad)
+        assertEquals("https://b.example/", vm.uiState.value.currentUrl)
+        assertEquals(2, scanned.size)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun backWhenNoHistoryExists_returnsHomeCleanly() = runTest(testDispatcher) {
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+            }),
+        )
+        val commands = mutableListOf<WebViewCommand>()
+        val collector = launch { vm.commands.collect { commands.add(it) } }
+
+        vm.submitAddress("https://only.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://only.example/", canGoBack = false, canGoForward = false)
+
+        vm.goBack()
+        assertTrue(vm.uiState.value.isHome)
+        assertFalse(commands.any { it is WebViewCommand.GoBack })
+
+        collector.cancel()
+    }
+
+    @Test
+    fun newNavigationAndRedirectsAfterBack_stillReceiveSecurityChecks() = runTest(testDispatcher) {
+        val scanned = mutableListOf<String>()
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanned.add(url)
+                if (url.contains("evil.example")) {
+                    UrlScanOutcome.Success(resultFor(ScanAction.BLOCK, 95, url))
+                } else {
+                    UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url))
+                }
+            }),
+        )
+
+        // Visit A then B, go Back to A.
+        vm.submitAddress("https://a.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://a.example/", canGoBack = false, canGoForward = false)
+
+        vm.submitAddress("https://b.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://b.example/", canGoBack = true, canGoForward = false)
+
+        vm.goBack()
+        vm.setPendingHistoryTarget("https://a.example/")
+        assertFalse(vm.onPageStartedIntercept("https://a.example/"))
+        vm.onPageFinished("https://a.example/", canGoBack = false, canGoForward = true)
+
+        // Mismatched history target (even to a previously approved URL) must still be intercepted.
+        vm.onPageFinished("https://b.example/", canGoBack = true, canGoForward = false)
+        vm.goBack()
+        vm.setPendingHistoryTarget("https://a.example/")
+        assertTrue(vm.onPageStartedIntercept("https://evil.example/hijack"))
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.blockedResult)
+        assertNull(vm.uiState.value.pendingLoad)
+
+        // Redirect after Back must still be intercepted and blocked.
+        assertTrue(vm.shouldInterceptNavigation("https://evil.example/redirect", isRedirect = true))
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.blockedResult)
+
+        // Genuinely new navigation after Back must still be scanned.
+        vm.submitAddress("https://new.example/")
+        advanceUntilIdle()
+        assertTrue(scanned.contains("https://new.example/"))
+        assertEquals("https://new.example/", vm.uiState.value.pendingLoad?.url)
     }
 
     private fun resultFor(action: ScanAction, score: Int, url: String) = UrlScanResult(

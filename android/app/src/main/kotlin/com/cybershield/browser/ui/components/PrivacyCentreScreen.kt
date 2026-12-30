@@ -50,6 +50,7 @@ fun PrivacyCentreScreen(
     onCancelDeleteAllHistory: () -> Unit,
     onConfirmDeleteAllHistory: () -> Unit,
     onDismissPrivacyStatus: () -> Unit,
+    isClearingLocalData: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val semantic = CyberShieldTheme.colors
@@ -141,22 +142,22 @@ fun PrivacyCentreScreen(
             ) {
                 PrivacySectionCard(
                     title = "1. Privacy Overview",
-                    body = "CyberShield AI helps students check suspicious links, messages, screenshots, and scams without requiring an account or login. Analysis is automated and cannot guarantee that any website or message is safe or fraudulent.",
+                    body = "CyberShield AI helps students check suspicious links and scams without requiring an account or login. The Android browser submits URL scans and Assistant chat questions; message and screenshot analysis are available through the CyberShield AI web app. Analysis is automated and cannot guarantee that any website or message is safe or fraudulent.",
                 )
 
                 PrivacySectionCard(
                     title = "2. URL Scanning Privacy",
-                    body = "Web addresses are sent over HTTPS to CyberShield's backend only when you open them in this browser or explicitly choose CyberShield for an external link. Inspection is static—the backend never fetches or visits target sites. Query parameters, fragments, matrix parameters, embedded credentials, emails in paths, and long opaque path tokens are redacted before caching or saving history.",
+                    body = "Web addresses are sent over HTTPS to CyberShield's backend only when you open them in this browser or explicitly choose CyberShield for an external link. Inspection is static—the backend never fetches or visits target sites. Known sensitive patterns (query parameters, fragments, matrix parameters, embedded credentials, emails in paths, and long opaque path tokens) are redacted before caching or saving history.",
                 )
 
                 PrivacySectionCard(
-                    title = "3. Message Analysis Privacy",
-                    body = "Messages are analysed only when explicitly submitted. CyberShield never reads your clipboard and never monitors WhatsApp, SMS, or other apps. Recognized sensitive values (OTPs, passwords, PINs, CVVs, Aadhaar/PAN, phones, emails, UPI IDs, and tokens) are redacted before Google Gemini processing. Never submit real credentials.",
+                    title = "3. Message Analysis Privacy (Web Application)",
+                    body = "Available in the CyberShield AI web app (not submitted directly by the Android browser). Messages are analysed only when explicitly submitted. CyberShield never reads your clipboard and never monitors WhatsApp, SMS, or other apps. Known sensitive patterns (such as OTPs, passwords, PINs, CVVs, Aadhaar/PAN, phones, emails, UPI IDs, and tokens) are redacted before Google Gemini processing, though pattern-based redaction cannot guarantee catching every personal detail. Never submit real credentials.",
                 )
 
                 PrivacySectionCard(
-                    title = "4. Screenshot Analysis Privacy",
-                    body = "Screenshots are processed only when explicitly uploaded (JPG/JPEG/PNG, max 5 MB). Images are decoded strictly in memory, never written to disk, and never stored in the database. Original filenames are replaced with random anonymous names (e.g., screenshot_a1b2c3d4e5f6.png). Crop or blur personal details before uploading.",
+                    title = "4. Screenshot Analysis Privacy (Web Application)",
+                    body = "Available in the CyberShield AI web app (not uploaded from the Android browser). Screenshots are processed only when explicitly uploaded (JPG/JPEG/PNG, max 5 MB). Images are decoded strictly in memory, never written to disk, and never stored in the database. Original filenames are replaced with random anonymous names (e.g., screenshot_a1b2c3d4e5f6.png). Crop or blur personal details before uploading.",
                 )
 
                 PrivacySectionCard(
@@ -176,7 +177,7 @@ fun PrivacyCentreScreen(
 
                 PrivacySectionCard(
                     title = "8. Browser Permissions & Security",
-                    body = "CyberShield Browser requests only the INTERNET permission—no SMS, Contacts, Call Log, Camera, Microphone, Location, Accessibility, or Storage permissions. Third-party cookies, file/content access, mixed content, and @JavascriptInterface bridges are disabled. TLS certificate errors are blocked, Safe Browsing is enabled, APK downloads require confirmation, and APKs are never auto-installed. Backups and device transfers exclude app preferences.",
+                    body = "CyberShield Browser requests only the INTERNET permission—no SMS, Contacts, Call Log, Camera, Microphone, Location, Accessibility, or Storage permissions. Third-party cookies, file/content access, mixed content, and @JavascriptInterface bridges are disabled. TLS certificate errors are blocked, Safe Browsing is enabled, downloads validate HTTPS redirects, package files (APK/XAPK/APKS/APKM) require confirmation, and packages are never auto-installed. Backups and device transfers exclude app preferences and WebView storage (app_webview/).",
                 )
 
                 // Data deletion controls
@@ -210,8 +211,16 @@ fun PrivacyCentreScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             OutlinedButton(
                                 onClick = { showClearWebViewDialog = true },
+                                enabled = !isClearingLocalData,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                if (isClearingLocalData) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
                                 Text(text = stringResource(R.string.action_clear_webview_data))
                             }
                         }
@@ -265,11 +274,12 @@ fun PrivacyCentreScreen(
 
     if (showClearWebViewDialog) {
         AlertDialog(
-            onDismissRequest = { showClearWebViewDialog = false },
+            onDismissRequest = { if (!isClearingLocalData) showClearWebViewDialog = false },
             title = { Text(text = stringResource(R.string.privacy_clear_webview_confirm_title)) },
             text = { Text(text = stringResource(R.string.privacy_clear_webview_confirm_body)) },
             confirmButton = {
                 TextButton(
+                    enabled = !isClearingLocalData,
                     onClick = {
                         showClearWebViewDialog = false
                         onClearWebViewData()
@@ -279,7 +289,10 @@ fun PrivacyCentreScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearWebViewDialog = false }) {
+                TextButton(
+                    enabled = !isClearingLocalData,
+                    onClick = { showClearWebViewDialog = false },
+                ) {
                     Text(text = stringResource(R.string.action_cancel))
                 }
             },

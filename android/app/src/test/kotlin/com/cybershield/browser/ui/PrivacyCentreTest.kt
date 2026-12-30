@@ -12,6 +12,8 @@ import com.cybershield.browser.data.ReportsJson
 import com.cybershield.browser.data.ReportsOutcome
 import com.cybershield.browser.data.ReportsRepository
 import com.cybershield.browser.data.ScanAction
+import com.cybershield.browser.security.ClearWebViewDataResult
+import com.cybershield.browser.security.executeCookieAndDataClear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -117,6 +119,91 @@ class PrivacyCentreTest {
         assertFalse(vm.uiState.value.isPrivacyStatusError)
         vm.dismissPrivacyStatusMessage()
         assertNull(vm.uiState.value.privacyStatusMessage)
+    }
+
+    @Test
+    fun notifyLocalDataClearFailed_setsErrorStatusAndDismisses() {
+        val vm = ReportsViewModel(ReportsRepository(FakeBulkReportsApi(emptyList(), ReportsOutcome.Success(ReportBulkDeleteResult(true, 0)))))
+        vm.notifyLocalDataClearFailed("Cookie store error.")
+        assertEquals("Cookie store error.", vm.uiState.value.privacyStatusMessage)
+        assertTrue(vm.uiState.value.isPrivacyStatusError)
+        vm.dismissPrivacyStatusMessage()
+        assertNull(vm.uiState.value.privacyStatusMessage)
+        assertFalse(vm.uiState.value.isPrivacyStatusError)
+    }
+
+    @Test
+    fun clearCookieAndData_flushesAndCompletesStrictlyAfterCookieRemoval() {
+        val events = mutableListOf<String>()
+        var cookieCallback: ((Boolean) -> Unit)? = null
+        var finalResult: ClearWebViewDataResult? = null
+
+        executeCookieAndDataClear(
+            clearNonCookieData = { events.add("non_cookie") },
+            removeAllCookies = { onRemoved ->
+                events.add("remove_start")
+                cookieCallback = onRemoved
+            },
+            flushCookies = { events.add("flush") },
+            onComplete = { result ->
+                events.add("complete")
+                finalResult = result
+            },
+        )
+
+        // Flush and completion must NOT run before the async callback fires.
+        assertEquals(listOf("non_cookie", "remove_start"), events)
+        assertNull(finalResult)
+
+        // removed == false (no cookies existed) is still a valid success.
+        cookieCallback!!.invoke(false)
+        assertEquals(listOf("non_cookie", "remove_start", "flush", "complete"), events)
+        val result = requireNotNull(finalResult)
+        assertTrue(result.success)
+        assertFalse(result.hadCookies)
+
+        // Duplicate callback invocations must be ignored safely.
+        cookieCallback.invoke(true)
+        assertEquals(listOf("non_cookie", "remove_start", "flush", "complete"), events)
+    }
+
+    @Test
+    fun clearCookieAndData_nonCookieFailureStillRemovesCookiesAndReportsError() {
+        val events = mutableListOf<String>()
+        var finalResult: ClearWebViewDataResult? = null
+
+        executeCookieAndDataClear(
+            clearNonCookieData = {
+                events.add("non_cookie_throw")
+                throw IllegalStateException("WebStorage locked")
+            },
+            removeAllCookies = { onRemoved ->
+                events.add("remove")
+                onRemoved(true)
+            },
+            flushCookies = { events.add("flush") },
+            onComplete = { finalResult = it },
+        )
+
+        assertEquals(listOf("non_cookie_throw", "remove", "flush"), events)
+        val result = requireNotNull(finalResult)
+        assertFalse(result.success)
+        assertTrue(result.hadCookies)
+        assertEquals("WebStorage locked", result.errorMessage)
+    }
+
+    @Test
+    fun clearCookieAndData_syncCookieExceptionReportsFailureWithoutCrashing() {
+        var finalResult: ClearWebViewDataResult? = null
+        executeCookieAndDataClear(
+            clearNonCookieData = {},
+            removeAllCookies = { throw RuntimeException("CookieManager unavailable") },
+            flushCookies = {},
+            onComplete = { finalResult = it },
+        )
+        val result = requireNotNull(finalResult)
+        assertFalse(result.success)
+        assertEquals("CookieManager unavailable", result.errorMessage)
     }
 
     private fun sampleItem(id: String) = ReportSummaryItem(

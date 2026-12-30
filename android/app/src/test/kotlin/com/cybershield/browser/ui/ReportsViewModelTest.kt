@@ -10,6 +10,7 @@ import com.cybershield.browser.data.ReportsApi
 import com.cybershield.browser.data.ReportsOutcome
 import com.cybershield.browser.data.ReportsRepository
 import com.cybershield.browser.data.ScanAction
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -246,60 +247,129 @@ class ReportsViewModelTest {
     }
 
     @Test
-    fun loadDashboard_computesExactCountsAcrossPagesAndHandlesIncompletePaginationHonesty() =
+    fun loadDashboard_usesFullHistorySummaryOver500ReportsAndFetchesOnlyRecent5() =
         runTest(testDispatcher) {
+            val requestedPageSizes = mutableListOf<Int>()
             val api = FakeReportsApi().apply {
-                val p1 = listOf(
-                    sampleItemWithAction("u1", ScanAction.ALLOW, "low", 0),
-                    sampleItemWithAction("u2", ScanAction.WARN, "medium", 35),
-                )
-                val p2 = listOf(
-                    sampleItemWithAction("u3", ScanAction.BLOCK, "critical", 98),
+                val recent = listOf(
+                    sampleItemWithAction("newest", ScanAction.BLOCK, "critical", 98),
+                    sampleItemWithAction("second", ScanAction.WARN, "medium", 40),
+                    sampleItemWithAction("third", ScanAction.ALLOW, "low", 5),
                 )
                 summaryHandler = {
-                    ReportsOutcome.Success(ReportSummary(3, mapOf("url" to 3), mapOf("low" to 1, "medium" to 1, "critical" to 1)))
+                    ReportsOutcome.Success(
+                        ReportSummary(
+                            totalReports = 1250,
+                            byType = mapOf("url" to 1250),
+                            byRiskLevel = mapOf("low" to 800, "medium" to 250, "high" to 120, "critical" to 80),
+                            averageRiskScore = 41.3,
+                        ),
+                    )
                 }
-                listHandler = { _, _, page, _ ->
-                    when (page) {
-                        1 -> ReportsOutcome.Success(ReportListPage(p1, 3, 1, 100, 2))
-                        else -> ReportsOutcome.Success(ReportListPage(p2, 3, 2, 100, 2))
-                    }
+                listHandler = { _, _, _, pageSize ->
+                    requestedPageSizes.add(pageSize)
+                    ReportsOutcome.Success(ReportListPage(recent, 1250, 1, pageSize, 250))
                 }
             }
             val vm = ReportsViewModel(ReportsRepository(api))
             vm.loadDashboard()
             advanceUntilIdle()
 
+            // Must fetch ONLY the 5 recent records (never 500 records).
+            assertEquals(listOf(ReportsViewModel.MAX_RECENT_ACTIVITY), requestedPageSizes)
             val stats = vm.uiState.value.dashboardStats
             assertNotNull(stats)
-            assertTrue(stats!!.actionBreakdownComplete)
-            assertEquals(3, stats.websitesScanned)
-            assertEquals(1, stats.safeWebsites)
-            assertEquals(1, stats.suspiciousWebsites)
-            assertEquals(1, stats.blockedThreats)
-            assertEquals(3, vm.uiState.value.recentActivity.size)
-
-            // If page 2 fails, dashboard MUST NOT present partial page-1 counts as complete.
-            api.listHandler = { _, _, page, _ ->
-                if (page == 1) {
-                    ReportsOutcome.Success(
-                        ReportListPage(listOf(sampleItemWithAction("u1", ScanAction.ALLOW, "low", 0)), 3, 1, 100, 2),
-                    )
-                } else {
-                    ReportsOutcome.Offline("Connection dropped.")
-                }
-            }
-            vm.loadDashboard(forceRefresh = true)
-            advanceUntilIdle()
-
-            val partial = vm.uiState.value.dashboardStats
-            assertNotNull(partial)
-            assertFalse(partial!!.actionBreakdownComplete)
-            assertEquals(3, partial.websitesScanned)
-            assertNull(partial.safeWebsites)
-            assertNull(partial.suspiciousWebsites)
-            assertNull(partial.blockedThreats)
+            assertEquals(1250, stats!!.websitesScanned)
+            assertEquals(800, stats.lowRiskCount)
+            assertEquals(250, stats.mediumRiskCount)
+            assertEquals(200, stats.highCriticalRiskCount)
+            assertEquals(41.3, stats.averageRiskScore!!, 0.001)
+            assertEquals(listOf("newest", "second", "third"), vm.uiState.value.recentActivity.map { it.id })
+            assertNull(vm.uiState.value.dashboardError)
         }
+
+    @Test
+    fun loadDashboard_handlesEmptyHistoryAndNullAverageRiskScore() = runTest(testDispatcher) {
+        val api = FakeReportsApi().apply {
+            summaryHandler = {
+                ReportsOutcome.Success(
+                    ReportSummary(
+                        totalReports = 0,
+                        byType = emptyMap(),
+                        byRiskLevel = emptyMap(),
+                        averageRiskScore = null,
+                    ),
+                )
+            }
+            listHandler = { _, _, _, pageSize ->
+                ReportsOutcome.Success(ReportListPage(emptyList(), 0, 1, pageSize, 0))
+            }
+        }
+        val vm = ReportsViewModel(ReportsRepository(api))
+        vm.loadDashboard()
+        advanceUntilIdle()
+
+        val stats = vm.uiState.value.dashboardStats
+        assertNotNull(stats)
+        assertEquals(0, stats!!.websitesScanned)
+        assertEquals(0, stats.lowRiskCount)
+        assertEquals(0, stats.mediumRiskCount)
+        assertEquals(0, stats.highCriticalRiskCount)
+        assertNull(stats.averageRiskScore)
+        assertTrue(vm.uiState.value.recentActivity.isEmpty())
+    }
+
+    @Test
+    fun loadDashboard_olderConcurrentRequestCannotOverwriteNewerResult() = runTest(testDispatcher) {
+        val firstGate = CompletableDeferred<Unit>()
+        // Use a suspending wrapper so request 1 completes AFTER request 2.
+        val repo = ReportsRepository(
+            object : ReportsApi {
+                private var callCount = 0
+                override suspend fun listReports(
+                    analysisType: AnalysisType?,
+                    riskLevel: String?,
+                    page: Int,
+                    pageSize: Int,
+                ): ReportsOutcome<ReportListPage> = ReportsOutcome.Success(
+                    ReportListPage(emptyList(), 0, 1, pageSize, 0),
+                )
+
+                override suspend fun getSummary(analysisType: AnalysisType?): ReportsOutcome<ReportSummary> {
+                    val mine = ++callCount
+                    if (mine == 1) {
+                        firstGate.await()
+                        return ReportsOutcome.Success(
+                            ReportSummary(10, mapOf("url" to 10), mapOf("low" to 10), 5.0),
+                        )
+                    }
+                    return ReportsOutcome.Success(
+                        ReportSummary(42, mapOf("url" to 42), mapOf("high" to 12, "low" to 30), 28.4),
+                    )
+                }
+
+                override suspend fun getReportDetail(reportId: String): ReportsOutcome<ReportDetail> =
+                    ReportsOutcome.NotFound("n/a")
+
+                override suspend fun deleteReport(reportId: String): ReportsOutcome<ReportDeleteResult> =
+                    ReportsOutcome.Success(ReportDeleteResult(true, reportId))
+            },
+        )
+        val vm = ReportsViewModel(repo)
+        vm.loadDashboard()
+        testDispatcher.scheduler.runCurrent()
+        vm.loadDashboard(forceRefresh = true)
+        advanceUntilIdle()
+        firstGate.complete(Unit)
+        advanceUntilIdle()
+
+        val stats = vm.uiState.value.dashboardStats
+        assertNotNull(stats)
+        assertEquals(42, stats!!.websitesScanned)
+        assertEquals(30, stats.lowRiskCount)
+        assertEquals(12, stats.highCriticalRiskCount)
+        assertEquals(28.4, stats.averageRiskScore!!, 0.001)
+    }
 
     @Test
     fun loadDashboard_offlineNeverLooksLikeZeroReports() = runTest(testDispatcher) {

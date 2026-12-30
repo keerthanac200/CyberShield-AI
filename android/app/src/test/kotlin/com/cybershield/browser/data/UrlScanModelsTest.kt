@@ -1,5 +1,7 @@
 package com.cybershield.browser.data
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,6 +204,41 @@ class UrlScanModelsTest {
         val apkBlock = repoBlock.scanUrl("https://evil.xyz/app.apk")
         assertEquals(ScanAction.BLOCK, apkBlock.action)
         assertEquals(95, apkBlock.riskScore)
+    }
+
+    @Test
+    fun repository_clearCachePreventsInFlightScanFromRepopulatingCache() = runTest {
+        var calls = 0
+        val firstScanGate = CompletableDeferred<Unit>()
+        val firstScanStarted = CompletableDeferred<Unit>()
+        val repo = UrlScanRepository(
+            api = { url, _ ->
+                calls++
+                if (calls == 1) {
+                    firstScanStarted.complete(Unit)
+                    firstScanGate.await()
+                }
+                UrlScanOutcome.Success(sampleResult(ScanAction.ALLOW, 0, url))
+            },
+        )
+
+        // Start two concurrent callers (single-flight deduplication).
+        val first = async { repo.scanUrl("https://example.com") }
+        firstScanStarted.await()
+        val joined = async { repo.scanUrl("https://example.com") }
+
+        // Clear cache while request is in flight — must not corrupt single-flight waiters.
+        repo.clearCache()
+        firstScanGate.complete(Unit)
+
+        assertEquals(ScanAction.ALLOW, first.await().action)
+        assertEquals(ScanAction.ALLOW, joined.await().action)
+        assertEquals(1, calls)
+
+        // Subsequent scan must miss the cache (in-flight result was not repopulated).
+        val afterClear = repo.scanUrl("https://example.com")
+        assertFalse(afterClear.cached)
+        assertEquals(2, calls)
     }
 
     private fun sampleResult(action: ScanAction, score: Int, url: String) = UrlScanResult(

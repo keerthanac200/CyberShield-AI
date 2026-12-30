@@ -62,13 +62,14 @@ class ReportsModelsTest {
     }
 
     @Test
-    fun parseReportSummary_parsesCounts() {
+    fun parseReportSummary_parsesCountsAndAverageRiskScore() {
         val json = """
             {
               "success": true,
               "total_reports": 7,
               "by_type": {"url": 4, "message": 2, "screenshot": 1},
-              "by_risk_level": {"low": 3, "medium": 1, "high": 2, "critical": 1}
+              "by_risk_level": {"low": 3, "medium": 1, "high": 2, "critical": 1},
+              "average_risk_score": 42.6
             }
         """.trimIndent()
 
@@ -79,6 +80,33 @@ class ReportsModelsTest {
         assertEquals(2, summary.byType["message"])
         assertEquals(1, summary.byType["screenshot"])
         assertEquals(1, summary.byRiskLevel["critical"])
+        assertEquals(42.6, summary.averageRiskScore!!, 0.001)
+
+        val nullAvgJson = """
+            {
+              "success": true,
+              "total_reports": 0,
+              "by_type": {},
+              "by_risk_level": {},
+              "average_risk_score": null
+            }
+        """.trimIndent()
+        val nullSummary = ReportsJson.parseReportSummary(nullAvgJson)
+        assertNotNull(nullSummary)
+        assertNull(nullSummary!!.averageRiskScore)
+
+        val outOfRangeJson = """
+            {
+              "success": true,
+              "total_reports": 2,
+              "by_type": {},
+              "by_risk_level": {},
+              "average_risk_score": 150.0
+            }
+        """.trimIndent()
+        val badAvgSummary = ReportsJson.parseReportSummary(outOfRangeJson)
+        assertNotNull(badAvgSummary)
+        assertNull(badAvgSummary!!.averageRiskScore)
     }
 
     @Test

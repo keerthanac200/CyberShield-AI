@@ -1,5 +1,7 @@
 package com.cybershield.browser.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,10 +23,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -298,6 +302,7 @@ fun BlockedOverlay(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val context = LocalContext.current
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
                         text = stringResource(R.string.emergency_help_title),
@@ -309,6 +314,26 @@ fun BlockedOverlay(
                         text = stringResource(R.string.emergency_help_body),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:1930")),
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            },
+                        ) {
+                            Text(text = "Call 1930")
+                        }
+                        TextButton(
+                            onClick = { onTryAlternateUrl("https://cybercrime.gov.in/") },
+                        ) {
+                            Text(text = "cybercrime.gov.in")
+                        }
+                    }
                 }
             }
 

@@ -2,6 +2,7 @@ package com.cybershield.browser.ui
 
 import com.cybershield.browser.data.ChatOutcome
 import com.cybershield.browser.data.ChatReply
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -79,6 +80,96 @@ class ChatViewModelTest {
         assertFalse(vm.uiState.value.isOffline)
         assertNull(vm.uiState.value.errorMessage)
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun sendNewMessageAfterFailure_dropsFailedTurnWithoutConsecutiveUserHistoryOrLosingPriorTurns() =
+        runTest(testDispatcher) {
+            val recordedHistories = mutableListOf<List<Pair<String, String>>>()
+            var call = 0
+            val vm = ChatViewModel { msg, history ->
+                recordedHistories.add(history.map { it.role to it.content })
+                call++
+                if (call == 2) {
+                    ChatOutcome.Offline("Offline")
+                } else {
+                    ChatOutcome.Success(sampleReply("Reply:$msg"))
+                }
+            }
+
+            // 1. Successful turn.
+            vm.sendPrompt("First")
+            advanceUntilIdle()
+            assertEquals(2, vm.uiState.value.messages.size)
+
+            // 2. Failed turn leaves visible user bubble for retry.
+            vm.sendPrompt("Second")
+            advanceUntilIdle()
+            assertEquals(3, vm.uiState.value.messages.size)
+            assertEquals("Second", vm.uiState.value.lastFailedPrompt)
+
+            // 3. New prompt after failure drops unanswered "Second" so history strictly alternates.
+            vm.sendPrompt("Third")
+            advanceUntilIdle()
+            assertEquals(
+                listOf("user" to "First", "assistant" to "Reply:First"),
+                recordedHistories[2],
+            )
+            assertEquals(
+                listOf("First", "Reply:First", "Third", "Reply:Third"),
+                vm.uiState.value.messages.map { it.text },
+            )
+        }
+
+    @Test
+    fun blankWhitespaceIgnored_andDuplicateSubmissionsPreventedWhileSending() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val vm = ChatViewModel { msg, _ ->
+            calls++
+            gate.await()
+            ChatOutcome.Success(sampleReply("Ok:$msg"))
+        }
+
+        vm.sendPrompt("   ")
+        vm.onInputChanged("   ")
+        vm.sendCurrentInput()
+        advanceUntilIdle()
+        assertEquals(0, calls)
+        assertTrue(vm.uiState.value.messages.isEmpty())
+
+        vm.sendPrompt("Hello")
+        vm.sendPrompt("Duplicate")
+        vm.sendCurrentInput()
+        advanceUntilIdle()
+        assertEquals(1, calls)
+        assertTrue(vm.uiState.value.isSending)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSending)
+        assertEquals(2, vm.uiState.value.messages.size)
+    }
+
+    @Test
+    fun emojiAtLengthBoundary_isAcceptedAndSentIntactWithoutSplittingSurrogate() = runTest(testDispatcher) {
+        var sentText = ""
+        val vm = ChatViewModel { msg, _ ->
+            sentText = msg
+            ChatOutcome.Success(sampleReply("Safe!"))
+        }
+        val emoji = "\uD83D\uDEE1"
+        val exact1000 = "x".repeat(999) + emoji
+        vm.onInputChanged(exact1000)
+        assertEquals(exact1000, vm.uiState.value.input)
+
+        // 1001 code points must be rejected without corrupting existing input.
+        vm.onInputChanged(exact1000 + "z")
+        assertEquals(exact1000, vm.uiState.value.input)
+
+        vm.sendCurrentInput()
+        advanceUntilIdle()
+        assertEquals(exact1000, sentText)
     }
 
     private fun sampleReply(text: String) = ChatReply(

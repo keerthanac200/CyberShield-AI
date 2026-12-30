@@ -73,7 +73,7 @@ class HttpUrlScannerClient(
                 val statusCode = connection.responseCode
                 if (statusCode != HttpURLConnection.HTTP_OK) {
                     return@withContext UrlScanOutcome.Failure(
-                        "CyberShield scanner returned HTTP $statusCode."
+                        mapScannerHttpError(statusCode, connection.getHeaderField("Retry-After")),
                     )
                 }
 
@@ -125,4 +125,21 @@ class HttpUrlScannerClient(
         const val DEFAULT_READ_TIMEOUT_MS = 25_000
         private const val MAX_RESPONSE_BYTES = 64 * 1024
     }
+}
+
+internal fun mapScannerHttpError(
+    statusCode: Int,
+    retryAfterHeader: String?,
+    now: java.time.Instant = java.time.Instant.now(),
+): String = when (statusCode) {
+    HttpErrorUtils.HTTP_TOO_MANY_REQUESTS -> HttpErrorUtils.formatRateLimitMessage(
+        serviceName = "CyberShield scanner",
+        retryAfterHeader = retryAfterHeader,
+        now = now,
+    )
+
+    HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE ->
+        "This URL is too long to scan. Please check the link and try a shorter address."
+
+    else -> "CyberShield scanner returned HTTP $statusCode."
 }

@@ -18,15 +18,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Live URL security dashboard statistics computed strictly from backend summary
- * and actual saved URL report records (zero hardcoded or sample numbers).
+ * Live URL security dashboard statistics sourced strictly from the backend's
+ * full-history `GET /api/v1/reports/summary` endpoint (zero hardcoded or demo numbers).
  */
 data class DashboardStats(
     val websitesScanned: Int,
-    val safeWebsites: Int?,
-    val suspiciousWebsites: Int?,
-    val blockedThreats: Int?,
-    val actionBreakdownComplete: Boolean,
+    val lowRiskCount: Int,
+    val mediumRiskCount: Int,
+    val highCriticalRiskCount: Int,
+    val averageRiskScore: Double? = null,
+    val byType: Map<String, Int> = emptyMap(),
+    val byRiskLevel: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -86,14 +88,16 @@ class ReportsViewModel(
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var dashboardJob: Job? = null
+    private var dashboardRequestId: Long = 0L
 
     /**
-     * Fetches authoritative URL summary totals and computes exact ALLOW / WARN / BLOCK
-     * counts from all saved URL report pages (up to [MAX_DASHBOARD_PAGES] pages).
-     * Never presents incomplete pagination counts as complete statistics.
+     * Fetches authoritative full-history URL statistics from `GET /api/v1/reports/summary`
+     * and only the latest [MAX_RECENT_ACTIVITY] records for Recent Security Activity.
+     * Uses a monotonic request ID so an older response can never overwrite a newer one.
      */
     fun loadDashboard(forceRefresh: Boolean = false) {
         if (!forceRefresh && _uiState.value.isDashboardLoading) return
+        val requestId = ++dashboardRequestId
         dashboardJob?.cancel()
         _uiState.update {
             it.copy(
@@ -107,84 +111,23 @@ class ReportsViewModel(
             val summaryDeferred = async {
                 repository.fetchSummary(analysisType = AnalysisType.URL)
             }
-            val firstPageDeferred = async {
+            val recentDeferred = async {
                 repository.fetchReports(
                     analysisType = AnalysisType.URL,
                     riskLevel = null,
                     page = 1,
-                    pageSize = DASHBOARD_PAGE_SIZE,
+                    pageSize = MAX_RECENT_ACTIVITY,
                 )
             }
 
             val summaryOutcome = summaryDeferred.await()
-            val firstPageOutcome = firstPageDeferred.await()
+            val recentOutcome = recentDeferred.await()
 
-            when (summaryOutcome) {
-                is ReportsOutcome.Offline -> {
-                    _uiState.update {
-                        it.copy(
-                            isDashboardLoading = false,
-                            dashboardOffline = true,
-                            dashboardError = summaryOutcome.message,
-                        )
-                    }
-                    return@launch
-                }
-                is ReportsOutcome.Timeout -> {
-                    _uiState.update {
-                        it.copy(
-                            isDashboardLoading = false,
-                            dashboardOffline = false,
-                            dashboardError = summaryOutcome.message,
-                        )
-                    }
-                    return@launch
-                }
-                is ReportsOutcome.ServiceUnavailable -> {
-                    _uiState.update {
-                        it.copy(
-                            isDashboardLoading = false,
-                            dashboardOffline = false,
-                            dashboardError = summaryOutcome.message,
-                        )
-                    }
-                    return@launch
-                }
-                is ReportsOutcome.NotFound -> {
-                    _uiState.update {
-                        it.copy(
-                            isDashboardLoading = false,
-                            dashboardOffline = false,
-                            dashboardError = summaryOutcome.message,
-                        )
-                    }
-                    return@launch
-                }
-                is ReportsOutcome.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isDashboardLoading = false,
-                            dashboardOffline = false,
-                            dashboardError = summaryOutcome.message,
-                        )
-                    }
-                    return@launch
-                }
-                is ReportsOutcome.Success -> Unit
-            }
+            // Discard stale responses if a newer refresh was started.
+            if (requestId != dashboardRequestId) return@launch
 
-            val totalScanned = summaryOutcome.data.totalReports
-
-            if (firstPageOutcome !is ReportsOutcome.Success) {
-                val isOff = firstPageOutcome is ReportsOutcome.Offline
-                val errMsg = when (firstPageOutcome) {
-                    is ReportsOutcome.Offline -> firstPageOutcome.message
-                    is ReportsOutcome.Timeout -> firstPageOutcome.message
-                    is ReportsOutcome.NotFound -> firstPageOutcome.message
-                    is ReportsOutcome.ServiceUnavailable -> firstPageOutcome.message
-                    is ReportsOutcome.Error -> firstPageOutcome.message
-                    is ReportsOutcome.Success -> null
-                }
+            if (summaryOutcome !is ReportsOutcome.Success) {
+                val (isOff, errMsg) = extractFailure(summaryOutcome)
                 _uiState.update {
                     it.copy(
                         isDashboardLoading = false,
@@ -195,63 +138,47 @@ class ReportsViewModel(
                 return@launch
             }
 
-            val allUrlItems = ArrayList<ReportSummaryItem>(firstPageOutcome.data.items)
-            val totalPages = firstPageOutcome.data.totalPages
-            var complete = totalPages <= MAX_DASHBOARD_PAGES
+            val summary = summaryOutcome.data
+            val stats = DashboardStats(
+                websitesScanned = summary.totalReports,
+                lowRiskCount = summary.byRiskLevel["low"] ?: 0,
+                mediumRiskCount = summary.byRiskLevel["medium"] ?: 0,
+                highCriticalRiskCount = (summary.byRiskLevel["high"] ?: 0) +
+                    (summary.byRiskLevel["critical"] ?: 0),
+                averageRiskScore = summary.averageRiskScore,
+                byType = summary.byType,
+                byRiskLevel = summary.byRiskLevel,
+            )
 
-            if (complete && totalPages > 1) {
-                for (page in 2..totalPages) {
-                    when (
-                        val nextOutcome = repository.fetchReports(
-                            analysisType = AnalysisType.URL,
-                            riskLevel = null,
-                            page = page,
-                            pageSize = DASHBOARD_PAGE_SIZE,
-                        )
-                    ) {
-                        is ReportsOutcome.Success -> allUrlItems.addAll(nextOutcome.data.items)
-                        else -> {
-                            complete = false
-                            break
-                        }
-                    }
-                }
-            }
-
-            // Double-check against authoritative summary total to avoid incomplete counts.
-            val uniqueItems = allUrlItems.distinctBy { it.id }
-            if (uniqueItems.size != totalScanned) {
-                complete = false
-            }
-
-            val stats = if (complete) {
-                DashboardStats(
-                    websitesScanned = totalScanned,
-                    safeWebsites = uniqueItems.count { it.urlAction == ScanAction.ALLOW },
-                    suspiciousWebsites = uniqueItems.count { it.urlAction == ScanAction.WARN },
-                    blockedThreats = uniqueItems.count { it.urlAction == ScanAction.BLOCK },
-                    actionBreakdownComplete = true,
-                )
+            val recentItems = if (recentOutcome is ReportsOutcome.Success) {
+                recentOutcome.data.items.take(MAX_RECENT_ACTIVITY)
             } else {
-                DashboardStats(
-                    websitesScanned = totalScanned,
-                    safeWebsites = null,
-                    suspiciousWebsites = null,
-                    blockedThreats = null,
-                    actionBreakdownComplete = false,
-                )
+                _uiState.value.recentActivity
             }
 
             _uiState.update {
                 it.copy(
                     isDashboardLoading = false,
                     dashboardStats = stats,
-                    recentActivity = uniqueItems.take(MAX_RECENT_ACTIVITY),
+                    recentActivity = recentItems,
                     dashboardOffline = false,
-                    dashboardError = null,
+                    dashboardError = if (recentOutcome is ReportsOutcome.Success) {
+                        null
+                    } else {
+                        extractFailure(recentOutcome).second
+                    },
                 )
             }
         }
+    }
+
+    private fun extractFailure(outcome: ReportsOutcome<*>): Pair<Boolean, String> = when (outcome) {
+        is ReportsOutcome.Offline -> true to outcome.message
+        is ReportsOutcome.Timeout -> false to outcome.message
+        is ReportsOutcome.NotFound -> false to outcome.message
+        is ReportsOutcome.ServiceUnavailable -> false to outcome.message
+        is ReportsOutcome.Error -> false to outcome.message
+        is ReportsOutcome.Success -> false to ""
     }
 
     fun loadInitialOrRefresh(forceRefresh: Boolean = false) {
@@ -519,6 +446,15 @@ class ReportsViewModel(
         }
     }
 
+    fun notifyLocalDataClearFailed(message: String) {
+        _uiState.update {
+            it.copy(
+                privacyStatusMessage = message.ifBlank { "Unable to clear local browsing data." },
+                isPrivacyStatusError = true,
+            )
+        }
+    }
+
     fun confirmBulkDelete() {
         if (_uiState.value.isBulkDeleting) return
         _uiState.update {
@@ -553,10 +489,10 @@ class ReportsViewModel(
                             summary = null,
                             dashboardStats = DashboardStats(
                                 websitesScanned = 0,
-                                safeWebsites = 0,
-                                suspiciousWebsites = 0,
-                                blockedThreats = 0,
-                                actionBreakdownComplete = true,
+                                lowRiskCount = 0,
+                                mediumRiskCount = 0,
+                                highCriticalRiskCount = 0,
+                                averageRiskScore = null,
                             ),
                             privacyStatusMessage = message,
                             isPrivacyStatusError = false,
@@ -718,8 +654,6 @@ class ReportsViewModel(
     }
 
     companion object {
-        const val DASHBOARD_PAGE_SIZE = 100
-        const val MAX_DASHBOARD_PAGES = 5
         const val MAX_RECENT_ACTIVITY = 5
     }
 }

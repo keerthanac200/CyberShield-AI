@@ -86,15 +86,7 @@ class HttpChatClient(
                     ChatOutcome.Success(parsed)
                 }
 
-                422 -> ChatOutcome.Error(
-                    422,
-                    "Please enter a shorter, valid cybersecurity question (no control characters).",
-                )
-
-                else -> ChatOutcome.Error(
-                    statusCode,
-                    "Cyber Safety Assistant returned HTTP $statusCode. Please try again.",
-                )
+                else -> mapChatHttpError(statusCode, connection.getHeaderField("Retry-After"))
             }
         } catch (_: SocketTimeoutException) {
             ChatOutcome.Timeout(
@@ -138,4 +130,34 @@ class HttpChatClient(
         const val DEFAULT_READ_TIMEOUT_MS = 35_000
         private const val MAX_RESPONSE_BYTES = 128 * 1024
     }
+}
+
+internal fun mapChatHttpError(
+    statusCode: Int,
+    retryAfterHeader: String?,
+    now: java.time.Instant = java.time.Instant.now(),
+): ChatOutcome = when (statusCode) {
+    HttpErrorUtils.HTTP_TOO_MANY_REQUESTS -> ChatOutcome.Error(
+        HttpErrorUtils.HTTP_TOO_MANY_REQUESTS,
+        HttpErrorUtils.formatRateLimitMessage(
+            serviceName = "Cyber Safety Assistant",
+            retryAfterHeader = retryAfterHeader,
+            now = now,
+        ),
+    )
+
+    HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE -> ChatOutcome.Error(
+        HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE,
+        "Your message and conversation history are too large to send. Please shorten your message or start a new chat.",
+    )
+
+    422 -> ChatOutcome.Error(
+        422,
+        "Please enter a shorter, valid cybersecurity question (no control characters).",
+    )
+
+    else -> ChatOutcome.Error(
+        statusCode,
+        "Cyber Safety Assistant returned HTTP $statusCode. Please try again.",
+    )
 }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cybershield.browser.R
@@ -48,6 +50,7 @@ import com.cybershield.browser.data.AppThemeMode
 import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.security.SafeDownloader
 import com.cybershield.browser.security.SafeWebChromeClient
+import com.cybershield.browser.security.SafeWebViewCallbacks
 import com.cybershield.browser.security.SafeWebViewClient
 import com.cybershield.browser.security.clearSecureWebViewData
 import com.cybershield.browser.security.configureSecureWebView
@@ -83,6 +86,7 @@ fun BrowserScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewInstanceKey by remember { mutableIntStateOf(0) }
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showPrivacyCentre by remember { mutableStateOf(false) }
 
@@ -151,23 +155,42 @@ fun BrowserScreen(
         viewModel.commands.collect { command ->
             when (command) {
                 is WebViewCommand.StartDownload -> {
-                    val result = SafeDownloader.enqueue(context, command.download)
-                    viewModel.onDownloadEnqueueResult(
-                        fileName = command.download.fileName,
-                        success = result.isSuccess,
-                        errorMessage = result.exceptionOrNull()?.message,
-                    )
+                    launch {
+                        val outcome = SafeDownloader.download(
+                            context = context,
+                            pending = command.download,
+                            userConfirmed = command.userConfirmed,
+                            scanUrl = viewModel::scanDownloadTarget,
+                        )
+                        viewModel.onDownloadOutcome(outcome)
+                    }
                 }
                 WebViewCommand.GoBack -> webViewRef?.let { webView ->
                     if (webView.canGoBack()) {
+                        val targetUrl = webView.copyBackForwardList().let { list ->
+                            if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1)?.url else null
+                        }
+                        viewModel.setPendingHistoryTarget(targetUrl)
                         webView.goBack()
                         viewModel.updateHistoryState(webView.canGoBack(), webView.canGoForward())
+                    } else {
+                        viewModel.clearPendingHistoryNavigation()
                     }
                 }
                 WebViewCommand.GoForward -> webViewRef?.let { webView ->
                     if (webView.canGoForward()) {
+                        val targetUrl = webView.copyBackForwardList().let { list ->
+                            if (list.currentIndex + 1 < list.size) {
+                                list.getItemAtIndex(list.currentIndex + 1)?.url
+                            } else {
+                                null
+                            }
+                        }
+                        viewModel.setPendingHistoryTarget(targetUrl)
                         webView.goForward()
                         viewModel.updateHistoryState(webView.canGoBack(), webView.canGoForward())
+                    } else {
+                        viewModel.clearPendingHistoryNavigation()
                     }
                 }
                 WebViewCommand.Reload -> webViewRef?.reload()
@@ -176,7 +199,7 @@ fun BrowserScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(webViewInstanceKey) {
         onDispose {
             webViewRef?.apply {
                 stopLoading()
@@ -277,31 +300,40 @@ fun BrowserScreen(
                 .fillMaxWidth(),
         ) {
             // Keep WebView mounted so tabs, history, and scroll position are never lost.
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        configureSecureWebView(this)
-                        webViewClient = SafeWebViewClient(viewModel)
-                        webChromeClient = SafeWebChromeClient(viewModel)
-                        setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                            viewModel.onDownloadRequested(
-                                url = url,
-                                contentDisposition = contentDisposition,
-                                mimeType = mimeType,
+            // Recreate with a fresh instance key only if the renderer process terminates.
+            key(webViewInstanceKey) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
                             )
+                            configureSecureWebView(this)
+                            val deadSafeCallbacks = object : SafeWebViewCallbacks by viewModel {
+                                override fun onRenderProcessGone(didCrash: Boolean) {
+                                    viewModel.onRenderProcessGone(didCrash)
+                                    webViewInstanceKey++
+                                }
+                            }
+                            webViewClient = SafeWebViewClient(deadSafeCallbacks)
+                            webChromeClient = SafeWebChromeClient(viewModel)
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                viewModel.onDownloadRequested(
+                                    url = url,
+                                    contentDisposition = contentDisposition,
+                                    mimeType = mimeType,
+                                )
+                            }
+                            webViewRef = this
                         }
-                        webViewRef = this
-                    }
-                },
-                update = { webView ->
-                    webView.visibility = if (showWebView) View.VISIBLE else View.GONE
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    update = { webView ->
+                        webView.visibility = if (showWebView) View.VISIBLE else View.GONE
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
 
             when (currentTab) {
                 AppTab.HOME -> {
@@ -410,6 +442,7 @@ fun BrowserScreen(
                         onRetry = { chatViewModel?.retryLastFailed() },
                         onClear = { chatViewModel?.clearConversation() },
                         onDismissError = { chatViewModel?.dismissError() },
+                        onOpenSafeUrl = { url -> viewModel.handleExternalUrl(url) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -420,14 +453,27 @@ fun BrowserScreen(
                             reportsState = reportsState,
                             onBack = { showPrivacyCentre = false },
                             onClearWebViewData = {
-                                clearSecureWebViewData(webViewRef)
-                                viewModel.updateHistoryState(canGoBack = false, canGoForward = false)
-                                reportsViewModel?.notifyLocalDataCleared()
+                                viewModel.clearBrowsingData(
+                                    clearWebView = { onDone ->
+                                        clearSecureWebViewData(context, webViewRef, onDone)
+                                    },
+                                    onComplete = { result ->
+                                        if (result.success) {
+                                            reportsViewModel?.notifyLocalDataCleared()
+                                        } else {
+                                            reportsViewModel?.notifyLocalDataClearFailed(
+                                                result.errorMessage
+                                                    ?: "Unable to clear all local browsing data.",
+                                            )
+                                        }
+                                    },
+                                )
                             },
                             onRequestDeleteAllHistory = { reportsViewModel?.requestBulkDelete() },
                             onCancelDeleteAllHistory = { reportsViewModel?.cancelBulkDelete() },
                             onConfirmDeleteAllHistory = { reportsViewModel?.confirmBulkDelete() },
                             onDismissPrivacyStatus = { reportsViewModel?.dismissPrivacyStatusMessage() },
+                            isClearingLocalData = state.isClearingBrowsingData,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

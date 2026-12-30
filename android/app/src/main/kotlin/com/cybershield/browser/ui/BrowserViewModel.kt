@@ -8,9 +8,11 @@ import com.cybershield.browser.data.ScanAction
 import com.cybershield.browser.data.UrlScanJson
 import com.cybershield.browser.data.UrlScanRepository
 import com.cybershield.browser.data.UrlScanResult
+import com.cybershield.browser.security.ClearWebViewDataResult
 import com.cybershield.browser.security.DownloadDecision
 import com.cybershield.browser.security.DownloadPolicy
 import com.cybershield.browser.security.PendingDownload
+import com.cybershield.browser.security.SafeDownloadOutcome
 import com.cybershield.browser.security.SafeWebViewCallbacks
 import com.cybershield.browser.security.UrlPolicy
 import com.cybershield.browser.ui.state.BrowserUiState
@@ -24,12 +26,16 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One-shot commands issued from ViewModel to the hosted Android WebView.
  */
 sealed interface WebViewCommand {
-    data class StartDownload(val download: PendingDownload) : WebViewCommand
+    data class StartDownload(
+        val download: PendingDownload,
+        val userConfirmed: Boolean = false,
+    ) : WebViewCommand
     data object GoBack : WebViewCommand
     data object GoForward : WebViewCommand
     data object Reload : WebViewCommand
@@ -58,6 +64,13 @@ class BrowserViewModel(
     private var activeApprovedCanonical: String? = null
     private var oneTimeApprovedCanonical: String? = null
     private val userConfirmedWarnCanonicals = HashSet<String>()
+    private val sessionApprovedVerdicts = object : LinkedHashMap<String, Pair<ScanAction, Int?>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ScanAction, Int?>>?): Boolean {
+            return size > MAX_SESSION_APPROVED_ENTRIES
+        }
+    }
+    private var pendingHistoryNavigation = false
+    private var pendingHistoryCanonical: String? = null
     private var activeScanCanonical: String? = null
 
     fun setDefaultBrowserStatus(isDefault: Boolean) {
@@ -196,12 +209,12 @@ class BrowserViewModel(
         contentDisposition: String?,
         mimeType: String?,
     ) {
-        val schemeCheck = UrlPolicy.checkNavigationScheme(url)
-        if (schemeCheck is UrlPolicy.InputResolution.Blocked) {
+        val urlCheck = DownloadPolicy.validateDownloadUrl(url)
+        if (urlCheck is UrlPolicy.InputResolution.Blocked) {
             showLocalBlock(
                 url = url,
-                reason = "Download blocked: ${schemeCheck.reason}",
-                scheme = schemeCheck.scheme,
+                reason = urlCheck.reason,
+                scheme = urlCheck.scheme,
             )
             return
         }
@@ -302,7 +315,74 @@ class BrowserViewModel(
                 isNoticeError = false,
             )
         }
-        _commands.tryEmit(WebViewCommand.StartDownload(pending))
+        _commands.tryEmit(WebViewCommand.StartDownload(pending, userConfirmed = true))
+    }
+
+    suspend fun scanDownloadTarget(url: String): UrlScanResult =
+        scanRepository.scanUrl(url, includeAi = false)
+
+    fun onDownloadOutcome(outcome: SafeDownloadOutcome) {
+        when (outcome) {
+            is SafeDownloadOutcome.Completed -> {
+                _uiState.update {
+                    it.copy(
+                        securityNotice = "Downloaded ${outcome.saved.fileName} to ${outcome.saved.locationLabel} (auto-install disabled).",
+                        isNoticeError = false,
+                    )
+                }
+            }
+
+            is SafeDownloadOutcome.Blocked -> {
+                val blocked = outcome.scanResult?.copy(action = ScanAction.BLOCK)
+                    ?: UrlScanResult(
+                        action = ScanAction.BLOCK,
+                        riskLevel = "high",
+                        riskScore = null,
+                        scheme = "",
+                        normalizedHost = "",
+                        sanitizedUrl = "[BLOCKED_DOWNLOAD]",
+                        hasQueryParams = false,
+                        suspiciousIndicators = listOf(outcome.reason),
+                        explanation = outcome.reason,
+                        recommendedActions = listOf(
+                            "Downloads are restricted to verified HTTPS destinations with at most 5 redirects.",
+                        ),
+                        analysisProvider = "local_download_policy",
+                        isFallback = false,
+                        cached = false,
+                        disclaimer = UrlScanJson.DEFAULT_DISCLAIMER,
+                    )
+                _uiState.update {
+                    it.copy(
+                        pendingDownload = null,
+                        blockedResult = blocked,
+                        lastScanAction = ScanAction.BLOCK,
+                        lastScanScore = blocked.riskScore,
+                        securityNotice = outcome.reason,
+                        isNoticeError = true,
+                    )
+                }
+            }
+
+            is SafeDownloadOutcome.NeedsConfirmation -> {
+                _uiState.update {
+                    it.copy(
+                        pendingDownload = outcome.download,
+                        securityNotice = null,
+                        isNoticeError = false,
+                    )
+                }
+            }
+
+            is SafeDownloadOutcome.Failed -> {
+                _uiState.update {
+                    it.copy(
+                        securityNotice = "Download failed for ${outcome.fileName}: ${outcome.reason}",
+                        isNoticeError = true,
+                    )
+                }
+            }
+        }
     }
 
     fun cancelPendingDownload() {
@@ -331,11 +411,90 @@ class BrowserViewModel(
         }
     }
 
+    /**
+     * Clears all in-memory browser session state and the URL scan cache so no
+     * previously approved or warned URL can bypass future security scans.
+     */
+    suspend fun clearSessionData() {
+        cancelActiveScan()
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        userConfirmedWarnCanonicals.clear()
+        sessionApprovedVerdicts.clear()
+        clearPendingHistoryNavigation()
+        _commands.tryEmit(WebViewCommand.Stop)
+        scanRepository.clearCache()
+        _uiState.update { state ->
+            BrowserUiState(
+                isDefaultBrowser = state.isDefaultBrowser,
+                isClearingBrowsingData = state.isClearingBrowsingData,
+            )
+        }
+    }
+
+    /**
+     * Coordinates a single non-overlapping Clear Browsing Data operation:
+     * resets session state and scan cache, clears WebView data asynchronously,
+     * and invokes [onComplete] only after cookie deletion finishes.
+     */
+    fun clearBrowsingData(
+        clearWebView: (onComplete: (ClearWebViewDataResult) -> Unit) -> Unit,
+        onComplete: (ClearWebViewDataResult) -> Unit = {},
+    ) {
+        var started = false
+        _uiState.update { state ->
+            if (state.isClearingBrowsingData) {
+                state
+            } else {
+                started = true
+                state.copy(isClearingBrowsingData = true)
+            }
+        }
+        if (!started) return
+
+        val finished = AtomicBoolean(false)
+        fun finish(result: ClearWebViewDataResult) {
+            if (finished.compareAndSet(false, true)) {
+                _uiState.update { it.copy(isClearingBrowsingData = false) }
+                onComplete(result)
+            }
+        }
+
+        viewModelScope.launch {
+            try {
+                clearSessionData()
+            } catch (t: Throwable) {
+                finish(
+                    ClearWebViewDataResult(
+                        success = false,
+                        errorMessage = t.message?.takeIf(String::isNotBlank)
+                            ?: "Unable to clear browser session data.",
+                    ),
+                )
+                return@launch
+            }
+
+            try {
+                clearWebView { result -> finish(result) }
+            } catch (t: Throwable) {
+                finish(
+                    ClearWebViewDataResult(
+                        success = false,
+                        errorMessage = t.message?.takeIf(String::isNotBlank)
+                            ?: "Unable to clear local browsing data.",
+                    ),
+                )
+            }
+        }
+    }
+
     fun goHome() {
         cancelActiveScan()
         activeApprovedCanonical = null
         oneTimeApprovedCanonical = null
         userConfirmedWarnCanonicals.clear()
+        sessionApprovedVerdicts.clear()
+        clearPendingHistoryNavigation()
         _commands.tryEmit(WebViewCommand.Stop)
         _uiState.update {
             it.copy(
@@ -393,6 +552,8 @@ class BrowserViewModel(
             return
         }
         if (!state.isHome && state.canGoBack) {
+            pendingHistoryNavigation = true
+            pendingHistoryCanonical = null
             _commands.tryEmit(WebViewCommand.GoBack)
         } else if (!state.isHome) {
             goHome()
@@ -402,8 +563,26 @@ class BrowserViewModel(
     fun goForward() {
         val state = _uiState.value
         if (!state.isHome && state.pendingWarning == null && state.blockedResult == null && state.canGoForward) {
+            pendingHistoryNavigation = true
+            pendingHistoryCanonical = null
             _commands.tryEmit(WebViewCommand.GoForward)
         }
+    }
+
+    /**
+     * Pins the exact destination URL read from WebView's back/forward list just
+     * before `webView.goBack()` / `webView.goForward()` executes so an unrelated
+     * page-initiated navigation cannot consume the pending history step.
+     */
+    fun setPendingHistoryTarget(url: String?) {
+        val cleaned = url?.trim().orEmpty()
+        pendingHistoryNavigation = cleaned.isNotEmpty()
+        pendingHistoryCanonical = cleaned.takeIf(String::isNotEmpty)?.let(::canonicalForMatch)
+    }
+
+    fun clearPendingHistoryNavigation() {
+        pendingHistoryNavigation = false
+        pendingHistoryCanonical = null
     }
 
     fun refreshOrStop() {
@@ -454,6 +633,7 @@ class BrowserViewModel(
             return true
         }
 
+        clearPendingHistoryNavigation()
         startScanAndNavigate(url, forceRescan = false)
         return true
     }
@@ -461,12 +641,14 @@ class BrowserViewModel(
     override fun onPageStartedIntercept(url: String): Boolean {
         val check = UrlPolicy.checkNavigationScheme(url)
         if (check is UrlPolicy.InputResolution.Blocked) {
+            clearPendingHistoryNavigation()
             showLocalBlock(url, check.reason, check.scheme)
             return true
         }
 
         val canonical = canonicalForMatch(url)
         if (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals) {
+            clearPendingHistoryNavigation()
             _uiState.update {
                 it.copy(
                     addressInput = url,
@@ -478,7 +660,36 @@ class BrowserViewModel(
             return false
         }
 
-        // Unscanned server-side/JS redirect: stop immediately and scan before continuing.
+        // Allow a user-initiated Back/Forward step ONLY when the destination matches
+        // the pending history navigation AND was already approved in this session.
+        val approvedVerdict = sessionApprovedVerdicts[canonical]
+        val matchesPendingHistory = pendingHistoryNavigation &&
+            (pendingHistoryCanonical == null || canonical == pendingHistoryCanonical) &&
+            approvedVerdict != null
+        if (matchesPendingHistory) {
+            clearPendingHistoryNavigation()
+            activeApprovedCanonical = canonical
+            _uiState.update {
+                it.copy(
+                    addressInput = url,
+                    currentUrl = url,
+                    isHome = false,
+                    isLoading = true,
+                    pendingLoad = null,
+                    pendingWarning = null,
+                    pendingWarningRawUrl = "",
+                    blockedResult = null,
+                    lastScanAction = approvedVerdict.first,
+                    lastScanScore = approvedVerdict.second,
+                    securityNotice = null,
+                    isNoticeError = false,
+                )
+            }
+            return false
+        }
+
+        // Unscanned server-side/JS redirect or unapproved history URL: stop and scan first.
+        clearPendingHistoryNavigation()
         if (canonical != activeScanCanonical || !_uiState.value.isScanning) {
             startScanAndNavigate(url, forceRescan = false)
         }
@@ -486,6 +697,7 @@ class BrowserViewModel(
     }
 
     override fun onPageFinished(url: String, canGoBack: Boolean, canGoForward: Boolean) {
+        clearPendingHistoryNavigation()
         _uiState.update { state ->
             if (state.pendingWarning != null || state.blockedResult != null || state.isScanning) {
                 state.copy(canGoBack = canGoBack, canGoForward = canGoForward)
@@ -519,6 +731,27 @@ class BrowserViewModel(
         _uiState.update { it.copy(pageTitle = title) }
     }
 
+    override fun onRenderProcessGone(didCrash: Boolean) {
+        cancelActiveScan()
+        clearPendingHistoryNavigation()
+        activeApprovedCanonical = null
+        oneTimeApprovedCanonical = null
+        userConfirmedWarnCanonicals.clear()
+        sessionApprovedVerdicts.clear()
+        _uiState.update { state ->
+            BrowserUiState(
+                isDefaultBrowser = state.isDefaultBrowser,
+                isHome = true,
+                securityNotice = if (didCrash) {
+                    "The browser renderer crashed and was safely reset. No page was reloaded automatically."
+                } else {
+                    "The browser page stopped unexpectedly and was safely reset. No page was reloaded automatically."
+                },
+                isNoticeError = true,
+            )
+        }
+    }
+
     /**
      * Routes a safe alternate host suggestion (e.g. without 'www.' after an SSL_IDMISMATCH)
      * strictly through the normal external URL validation, fresh scan, and TLS verification flow.
@@ -529,6 +762,7 @@ class BrowserViewModel(
 
     override fun onSslErrorBlocked(url: String, primaryError: Int) {
         cancelActiveScan()
+        clearPendingHistoryNavigation()
         activeApprovedCanonical = null
         oneTimeApprovedCanonical = null
         val safeUrl = UrlScanJson.redactForDisplay(url)
@@ -733,6 +967,7 @@ class BrowserViewModel(
         }
 
         cancelActiveScan()
+        clearPendingHistoryNavigation()
         activeScanCanonical = canonical
         activeApprovedCanonical = null
         oneTimeApprovedCanonical = null
@@ -771,6 +1006,7 @@ class BrowserViewModel(
                 ScanAction.ALLOW -> {
                     activeApprovedCanonical = canonical
                     oneTimeApprovedCanonical = canonical
+                    sessionApprovedVerdicts[canonical] = ScanAction.ALLOW to scanResult.riskScore
                     _uiState.update {
                         it.copy(
                             addressInput = url,
@@ -808,6 +1044,7 @@ class BrowserViewModel(
 
                 ScanAction.BLOCK -> {
                     userConfirmedWarnCanonicals.remove(canonical)
+                    sessionApprovedVerdicts.remove(canonical)
                     _uiState.update {
                         it.copy(
                             isScanning = false,
@@ -828,6 +1065,7 @@ class BrowserViewModel(
 
     private fun showLocalBlock(url: String, reason: String, scheme: String) {
         cancelActiveScan()
+        clearPendingHistoryNavigation()
         activeApprovedCanonical = null
         oneTimeApprovedCanonical = null
         _commands.tryEmit(WebViewCommand.Stop)
@@ -890,5 +1128,9 @@ class BrowserViewModel(
         } else {
             trimmed
         }
+    }
+
+    companion object {
+        private const val MAX_SESSION_APPROVED_ENTRIES = 64
     }
 }

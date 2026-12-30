@@ -242,7 +242,7 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CyberShieldLogoMark(height = 42.dp)
+                            CyberShieldLogoMark(height = 42.dp, contentDescription = null)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(

@@ -1,6 +1,9 @@
 package com.cybershield.browser.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -38,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +70,7 @@ fun AssistantScreen(
     onRetry: () -> Unit,
     onClear: () -> Unit,
     onDismissError: () -> Unit,
+    onOpenSafeUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -197,6 +202,7 @@ fun AssistantScreen(
                         ChatBubble(
                             item = item,
                             onSuggestedQuestionClick = onPromptClick,
+                            onOpenSafeUrl = onOpenSafeUrl,
                         )
                     }
                 }
@@ -314,7 +320,9 @@ fun AssistantScreen(
 private fun ChatBubble(
     item: ChatMessageItem,
     onSuggestedQuestionClick: (String) -> Unit,
+    onOpenSafeUrl: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     Column(
         horizontalAlignment = if (item.isUser) Alignment.End else Alignment.Start,
         modifier = Modifier.fillMaxWidth(),
@@ -387,11 +395,37 @@ private fun ChatBubble(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 meta.officialContacts.forEach { res ->
+                                    val safeUrl = res.url?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                                    val dialNumber = res.contact.filter(Char::isDigit).takeIf {
+                                        it.length in 3..15 && res.contact.all { ch -> ch.isDigit() || ch == '-' || ch == ' ' || ch == '+' }
+                                    }
+                                    val clickAction: (() -> Unit)? = when {
+                                        safeUrl != null -> { { onOpenSafeUrl(safeUrl) } }
+                                        dialNumber != null -> {
+                                            {
+                                                try {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNumber")),
+                                                    )
+                                                } catch (_: Exception) {
+                                                }
+                                            }
+                                        }
+                                        else -> null
+                                    }
                                     Text(
                                         text = "${res.name}: ${res.contact}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = CyberShieldTheme.colors.danger,
                                         fontWeight = FontWeight.Medium,
+                                        modifier = if (clickAction != null) {
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable(onClick = clickAction)
+                                                .padding(vertical = 4.dp)
+                                        } else {
+                                            Modifier.padding(vertical = 2.dp)
+                                        },
                                     )
                                 }
                             }

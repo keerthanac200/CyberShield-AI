@@ -77,7 +77,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                CyberShieldLogoMark(height = 38.dp)
+                CyberShieldLogoMark(height = 38.dp, contentDescription = null)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -245,7 +245,7 @@ fun HomeScreen(
                             )
                             DashboardStatCard(
                                 label = stringResource(R.string.stat_safe_websites),
-                                value = stats?.safeWebsites?.toString() ?: "—",
+                                value = stats?.lowRiskCount?.toString() ?: "—",
                                 accent = semantic.safe,
                                 container = semantic.safeContainer,
                                 iconRes = R.drawable.ic_check_circle,
@@ -258,7 +258,7 @@ fun HomeScreen(
                         ) {
                             DashboardStatCard(
                                 label = stringResource(R.string.stat_suspicious_websites),
-                                value = stats?.suspiciousWebsites?.toString() ?: "—",
+                                value = stats?.mediumRiskCount?.toString() ?: "—",
                                 accent = semantic.warning,
                                 container = semantic.warningContainer,
                                 iconRes = R.drawable.ic_warning,
@@ -266,16 +266,19 @@ fun HomeScreen(
                             )
                             DashboardStatCard(
                                 label = stringResource(R.string.stat_blocked_threats),
-                                value = stats?.blockedThreats?.toString() ?: "—",
+                                value = stats?.highCriticalRiskCount?.toString() ?: "—",
                                 accent = semantic.danger,
                                 container = semantic.dangerContainer,
                                 iconRes = R.drawable.ic_block,
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (stats != null && !stats.actionBreakdownComplete) {
+                        if (stats != null) {
+                            val avgText = stats.averageRiskScore?.let {
+                                String.format(java.util.Locale.US, "%.1f/100", it)
+                            } ?: "—"
                             Text(
-                                text = stringResource(R.string.home_stats_partial_note),
+                                text = "${stringResource(R.string.stat_average_risk_score)}: $avgText",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -22,21 +22,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cybershield.browser.R
 import com.cybershield.browser.security.PendingDownload
-
-private val DownloadWarningBg = Color(0xFFFFF3E0)
-private val DownloadWarningFg = Color(0xFFE65100)
+import com.cybershield.browser.ui.theme.CyberShieldTheme
 
 /**
- * Explicit user confirmation dialog for APK/XAPK, risky executable, or warned downloads.
+ * Explicit user confirmation dialog for APK/XAPK/APKS/APKM, risky executable, or warned downloads.
  *
  * Clearly displays file name, source website, sanitized URL, and security warning.
+ * Uses semantic theme colors so Light, Dark, and System themes stay consistent.
  * Never triggers automatic installation.
  */
 @Composable
@@ -45,6 +43,10 @@ fun ApkDownloadDialog(
     onCancel: () -> Unit,
     onConfirmDownload: () -> Unit,
 ) {
+    val semantic = CyberShieldTheme.colors
+    val warningBg = semantic.warningContainer
+    val warningFg = semantic.warning
+    val warningTextColor = MaterialTheme.colorScheme.onSurface
     val titleRes = when {
         download.isApkOrXapk -> R.string.apk_dialog_title
         download.isRiskyExecutable -> R.string.executable_dialog_title
@@ -57,7 +59,7 @@ fun ApkDownloadDialog(
             Icon(
                 painter = painterResource(R.drawable.ic_shield),
                 contentDescription = null,
-                tint = DownloadWarningFg,
+                tint = warningFg,
                 modifier = Modifier.size(28.dp),
             )
         },
@@ -75,7 +77,7 @@ fun ApkDownloadDialog(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
-                        color = DownloadWarningBg,
+                        color = warningBg,
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
@@ -85,7 +87,7 @@ fun ApkDownloadDialog(
                                 "Unverified"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = DownloadWarningFg,
+                            color = warningFg,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -121,7 +123,7 @@ fun ApkDownloadDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
-                    color = DownloadWarningBg,
+                    color = warningBg,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -135,7 +137,7 @@ fun ApkDownloadDialog(
                                 stringResource(R.string.unverified_download_warning)
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF3E2723),
+                            color = warningTextColor,
                             fontWeight = FontWeight.Medium,
                         )
                         if (download.scanResult.suspiciousIndicators.isNotEmpty()) {
@@ -144,7 +146,7 @@ fun ApkDownloadDialog(
                                 Text(
                                     text = "• $indicator",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF3E2723),
+                                    color = warningTextColor,
                                     modifier = Modifier.padding(vertical = 1.dp),
                                 )
                             }
@@ -161,7 +163,14 @@ fun ApkDownloadDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmDownload,
-                colors = ButtonDefaults.buttonColors(containerColor = DownloadWarningFg),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = warningFg,
+                    contentColor = if (semantic.isDark) {
+                        MaterialTheme.colorScheme.surface
+                    } else {
+                        MaterialTheme.colorScheme.onPrimary
+                    },
+                ),
             ) {
                 Text(text = stringResource(R.string.action_confirm_download))
             }
