@@ -2,7 +2,7 @@
 
 **Audit Date:** 2026-12-30
 **Scope:** Backend (`backend-keerthana`, commit `c7729b4`), Android (`android/`), React Frontend (read-only `origin/frontend-bhuvana`), AI/Gemini layer, Database layer, and Dependency inventories.
-**Important:** No destructive tests were run against production. No secrets or signing credentials were accessed. Automated CVE scanners requiring internet registries (`pip-audit`, `npm audit`) were **not** executed; dependency review is based strictly on pinned manifests inspected locally.
+**Important:** No destructive tests were run against production. No secrets or signing credentials were accessed. Automated CVE scanners requiring internet registries (`pip-audit`, `npm audit`) were **not** executed during the initial Phase 1D audit; subsequent container vulnerability scanning via Aqua Security Trivy (GitHub Actions run `#4`) is documented in **Section G**.
 
 ---
 
@@ -86,3 +86,70 @@ Summary: Zero XSS sinks, zero hardcoded secrets, clean `localStorage` footprint.
 - **Backend (`backend/requirements.txt`, Python 3.14.7):** All 25 runtime packages are exact-pinned (`fastapi==0.168.4`, `uvicorn==0.58.0`, `pydantic==2.14.4`, `httpx==0.29.0`, `python-dotenv==1.2.4`, `python-multipart==0.0.37`, `psycopg==3.3.11`, `pillow==13.0.0`, `rapidocr==3.10.1`, `onnxruntime==1.32.0`, etc.). Recommended periodic CI check: `pip-audit -r backend/requirements.txt`.
 - **Android (`android/gradle/libs.versions.toml`):** Minimal, modern AndroidX/Compose dependencies (AGP `9.0.1`, Kotlin `2.3.20`, Compose BOM `2026.03.01`, Core KTX `1.18.0`, Lifecycle `2.10.0`). **Zero** third-party HTTP, JSON, analytics, or ad SDKs.
 - **Frontend (`origin/frontend-bhuvana:frontend/package.json`):** Minimal modern stack (`react ^19.3.1`, `react-router-dom ^7.18.8`, `lucide-react ^1.96.0`, `vite ^8.4.6`, `tailwindcss ^4.3.5`). Recommend Bhuvana run `npm audit --omit=dev` locally.
+
+---
+
+## G. Container & Runtime Image Security Audit (Trivy Run #4)
+
+**Scan Reference:** GitHub Actions `Container Security Scan` run `#4` (`52784594157`), commit `35309ecc70d571ef823dc751ac98d3b60f45751d` (`backend-keerthana`), scanned `2026-12-30T15:50:00Z`.
+**Image / Base:** `python:3.14-slim` → `PYTHON_VERSION=3.14.11`, Debian `13.8` (`trixie`, base snapshot `2026-12-18T00:00:00Z`), non-root `USER appuser`.
+**Important:** This container image is **not vulnerability-free**. The findings below remain present in the scanned image and are documented as tracked or accepted residual risks with **no blanket `.trivyignore` / ignore rules** added.
+
+### G.1 Scan Summary & Remediation Delta
+
+| Target | Total | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Debian OS packages (`debian 13.8`, 48 pkgs, 150 unique IDs) | 273 | 0 | 53 | 104 | 74 | 42 |
+| Python packages (`pillow==13.0.0`) | 1 | 0 | 0 | 1 | 0 | 0 |
+| **Total — Run #4 (`35309ec`)** | **274** | **0** | **53** | **105** | **74** | **42** |
+| *Previous — Run #3 (`52780193875`, commit `aa6b0e2`)* | *277* | *0* | *54* | *106* | *75* | *42* |
+
+- **Eliminated `setuptools 70.3.0` findings (3 removed):** Removing unused `pip` and `ensurepip` from the final runtime image in commit `35309ec` (after all `requirements.txt` installation and standalone `setuptools` cleanup) also removed `pip`'s vendored CycloneDX SBOM (`pip/_vendor/bom.cdx.json`) that referenced `setuptools 70.3.0`. Trivy no longer reports:
+  - `CVE-2025-47273` (`HIGH`)
+  - `CVE-2026-59890` (`MEDIUM`)
+  - `GHSA-xmj3-9gf7-h52w` (`LOW`)
+- **Remaining Python vulnerability (1):**
+  - `pillow==13.0.0` — `CVE-2026-137940` (`MEDIUM`, status `affected`, **no fixed version** published upstream): denial of service via integer overflow in `ImageMath` division. `ImageMath` is not used by CyberShield AI; keep `pillow==13.0.0` pinned and monitor for an upstream patched release.
+- **No Debian security fixes available at scan time:** Across all `273` Debian entries (`150` unique advisory IDs: `16` HIGH, `63` MEDIUM, `37` LOW, `34` UNKNOWN), **`0 / 273` had a `FixedVersion` published** (`262` `affected`, `11` `fix_deferred` in `perl-base` and OpenSSL packages).
+- **Layer origin:** All `53` HIGH Debian entries originate exclusively from the `python:3.14-slim` base layers. The Dockerfile's `apt-get install -y --no-install-recommends libglib2.0-0 libgomp1` layer introduced `0` HIGH entries (`20` MEDIUM/LOW entries across `libglib2.0-0t64`, `libgomp1`, and `libatomic1`).
+
+### G.2 Analysis of the 53 HIGH Debian Entries (16 Unique CVEs)
+
+The `53` HIGH entries come from **`16` unique CVEs** multiplied across binary subpackages sharing the same Debian source package (for example, `4` `util-linux` CVEs reported across `9` binary packages account for `36 / 53` entries).
+
+#### Confirmed Non-Applicable at Runtime (50 entries / 14 unique CVEs)
+
+| CVE ID(s) | Entries | Package(s) & Version | Status / Fixed | Summary & Why Non-Applicable |
+| :--- | :---: | :--- | :--- | :--- |
+| `CVE-2026-76642`, `CVE-2026-78408`, `CVE-2026-78409`, `CVE-2026-78410` | 36 | `util-linux` family* (`2.41.5-0+deb13u1`) | `affected` / none | Privileged `mount` (`X-mount` post-hooks, `X-mount.subdir`, bind-mount source pinning) and `nsenter --join-cgroup` bugs. Container runs as non-root `appuser` and does not invoke `mount` or `nsenter`. |
+| `CVE-2026-119373`, `CVE-2026-119374`, `CVE-2026-119379`, `CVE-2026-119586`, `CVE-2026-154739`, `CVE-2026-154740` | 6 | `libsqlite3-0` (`3.46.1-7+deb13u2`) | `affected` / none | FTS5 heap overflows, session changeset overflow, and CLI `.recover` command injection. CyberShield AI uses Neon PostgreSQL (`psycopg`), not SQLite or the `sqlite3` CLI (`backend/app/` has zero `sqlite3` imports). |
+| `CVE-2025-69720` | 4 | `libncursesw6`, `libtinfo6`, `ncurses-base`, `ncurses-bin` (`6.5+20250216-2`) | `affected` / none | Stack buffer overflow in `infocmp` CLI (`progs/infocmp.c`). Headless API never invokes `infocmp`; Debian marks `<no-dsa>` (minor). |
+| `CVE-2026-16742` | 2 | `libsystemd0`, `libudev1` (`257.13-1~deb13u1`) | `affected` / none | `systemd-homed` local privilege escalation (missing home-record signature verification). `systemd-homed` is not installed or running in the container; Debian marks `<no-dsa>`. |
+| `CVE-2026-91094` | 1 | `dpkg` (`1.22.22`) | `affected` / none | Symlink traversal unpacking `3.0 (quilt)` Debian source packages (`.pc`). Runtime never unpacks Debian source packages; Debian marks `<no-dsa>`. |
+| `CVE-2026-9538` | 1 | `perl-base` (`5.40.1-6+deb13u1`) | `fix_deferred` / none | `Archive::Tar` memory exhaustion DoS on crafted tar header sizes. Perl / `Archive::Tar` is not invoked at runtime. |
+
+*\*`util-linux` family (9 binary packages): `bsdutils`, `libblkid1`, `liblastlog2-2`, `libmount1`, `libsmartcols1`, `libuuid1`, `login` (`1:4.16.0-2+really2.41.5-0+deb13u1`), `mount`, and `util-linux`.*
+
+#### Theoretical or Low-Risk Exposure (3 entries / 2 unique CVEs)
+
+| CVE ID | Entries | Package(s) & Version | Status / Fixed | Exposure Assessment |
+| :--- | :---: | :--- | :--- | :--- |
+| `CVE-2026-146838` | 2 | `libc6`, `libc-bin` (`2.41-12+deb13u6`) | `affected` / none | `MB_CUR_MAX=1` buffer overflow in `CP1255` (`wcrtomb`/`wcsrtombs`), used only by the `yi_US` locale. `libc6` **is** loaded at runtime, so this is classified as theoretical/low-risk exposure rather than absent; the container runs `LANG=C.UTF-8` and does not use `CP1255`/`yi_US`. Debian marks `<no-dsa>`. |
+| `CVE-2026-54369` | 1 | `libacl1` (`2.3.2-2+b1`) | `affected` / none | Symlink traversal in `libacl` pathname functions (`acl_get_file`, `acl_set_file`, etc.). Requires a local attacker able to manipulate path components; CyberShield AI runs as non-root `appuser` and does not perform POSIX ACL operations. |
+
+*(Additional runtime-loaded non-HIGH packages noted for ongoing monitoring: `libssl3t64` `3.5.10-1~deb13u1` has `0` HIGH / `1` MEDIUM `CVE-2026-95690` DTLS `fix_deferred`; `libglib2.0-0t64` `2.84.4-3~deb13u5` required by OpenCV has `0` HIGH / `5` MEDIUM — 4 in unused `GDBus`.)*
+
+### G.3 Accepted Residual Risks & Future Monitoring Plan
+
+- **Accepted residual risks (as of `2026-12-30`):**
+  1. The `273` unfixed Debian `13.8` base-image entries (including `53` HIGH / `16` unique CVEs), mitigated in practice by non-root `USER appuser`, minimal API-only attack surface, no runtime CLI/shell invocation, `LANG=C.UTF-8`, and Neon PostgreSQL instead of SQLite.
+  2. `pillow==13.0.0` `CVE-2026-137940` (`MEDIUM`, no fixed version, `ImageMath` unused).
+  3. Existing base packages (`perl-base`, `tar`, `util-linux`, `dpkg`, `libsqlite3-0`) are kept intact because removing Debian `Essential: yes` packages or CPython-linked shared libraries with `apt` is unsafe without a dedicated multi-stage/stripped runtime redesign.
+- **No blind remediation / no blanket ignores:**
+  - Do **not** run blind `apt upgrade` (no Debian fixes are published yet).
+  - Do **not** add blanket `.trivyignore` rules to hide unfixed findings.
+- **Monitoring & follow-up plan:**
+  1. Re-run the manual `Container Security Scan` workflow whenever `python:3.14-slim` publishes a newer Python `3.14.x` / Debian `trixie` point release (e.g., `13.9`), and rebuild cleanly to absorb upstream security backports.
+  2. Prioritize watching upstream fixes for runtime-loaded components: **`glibc` (`CVE-2026-146838`)**, **`libssl3t64`**, **`libglib2.0-0t64`**, and **`pillow` (`CVE-2026-137940`)**.
+  3. Re-evaluate a custom multi-stage or stripped runtime image (validated against Python 3.14, RapidOCR, ONNX Runtime, OpenCV, FastAPI, and `psycopg`) only if compliance requirements call for reducing base-OS package-count noise.
+  4. Periodically run `pip-audit -r backend/requirements.txt` alongside Trivy container scans.
