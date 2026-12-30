@@ -13,6 +13,7 @@ import CollegeScamDetectionPage from '../pages/CollegeScamDetectionPage.jsx';
 import EmergencyAssistancePage from '../pages/EmergencyAssistancePage.jsx';
 import ReportsPage from '../pages/ReportsPage.jsx';
 import SettingsPage from '../pages/SettingsPage.jsx';
+import PrivacyCentrePage from '../pages/PrivacyCentrePage.jsx';
 import NotFoundPage from '../pages/NotFoundPage.jsx';
 
 export default function AppRoutes() {
@@ -32,6 +33,7 @@ export default function AppRoutes() {
             <Route path="/emergency" element={<EmergencyAssistancePage />} />
             <Route path="/reports" element={<ReportsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/privacy" element={<PrivacyCentrePage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>

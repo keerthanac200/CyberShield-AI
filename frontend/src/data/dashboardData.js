@@ -75,6 +75,13 @@ export const NAV_ITEMS = [
     iconName: 'Settings',
     description: 'Local workspace preferences',
   },
+  {
+    id: 'privacy',
+    label: 'Privacy Centre',
+    path: '/privacy',
+    iconName: 'ShieldCheck',
+    description: 'Understand how your data is handled and manage your privacy.',
+  },
 ];
 
 export const PAGE_METADATA = {
@@ -117,6 +124,10 @@ export const PAGE_METADATA = {
   '/settings': {
     title: 'Settings',
     subtitle: 'Local browser preferences',
+  },
+  '/privacy': {
+    title: 'Privacy Centre',
+    subtitle: 'Understand how CyberShield AI handles your data and privacy.',
   },
 };
 

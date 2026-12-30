@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Bell,
   CheckCircle2,
   Database,
@@ -8,6 +10,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Sliders,
   User,
 } from 'lucide-react';
@@ -463,23 +466,42 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="retention-window"
-                      className="block text-[12.5px] font-medium text-[#1E2430]"
-                    >
-                      Planned Sample Retention Window
-                    </label>
-                    <select
-                      id="retention-window"
-                      value={draft.retentionDays}
-                      onChange={(event) => updateField('retentionDays', event.target.value)}
-                      className="cs-input h-9 w-full px-3 text-[13.5px] sm:max-w-xs"
-                    >
-                      <option value="30">30 days (placeholder)</option>
-                      <option value="90">90 days (placeholder)</option>
-                      <option value="180">180 days (placeholder)</option>
-                    </select>
+                  <Link
+                    to="/privacy"
+                    className="group flex items-center justify-between gap-4 rounded-lg border border-[#E5E9F0] bg-white p-4 transition-colors hover:border-[#D2E2F2] hover:bg-[#EDF4FB]/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
+                        <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-semibold text-[#1E2430]">
+                          Privacy Centre
+                        </p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-[#64748B]">
+                          Learn how CyberShield AI handles submitted data, AI analysis, and saved reports.
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="h-4 w-4 shrink-0 text-[#64748B] transition-transform group-hover:translate-x-0.5 group-hover:text-[#2E5E96]"
+                      aria-hidden="true"
+                    />
+                  </Link>
+
+                  <div
+                    role="note"
+                    className="flex items-start gap-2.5 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-4"
+                  >
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="text-[12.5px] font-medium text-[#1E2430]">
+                        Report Retention
+                      </p>
+                      <p className="text-xs leading-relaxed text-[#475569]">
+                        Automatic report expiry is controlled server-side by REPORT_RETENTION_DAYS (disabled by default when set to 0). Contact the project team or delete your reports manually below.
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}

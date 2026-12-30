@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, Lock, RotateCcw, Send } from 'lucide-react';
 import { analyzeMessage } from '../services/cybershieldApi.js';
 import { VALIDATION_LIMITS } from '../services/apiConstants.js';
@@ -125,7 +126,13 @@ export default function MessageAnalyzerPanel({ initialMessage = '' }) {
         <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3 py-2 text-[11.5px] leading-relaxed text-[#475569]">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
           <span>
-            Privacy notice: Never paste passwords, OTPs, PINs, CVVs, or full card numbers.
+            Privacy reminder: Never paste OTPs, passwords, PINs, CVVs, or card numbers. Submitted text is redacted for known patterns and may be sent to Google Gemini for analysis.{' '}
+            <Link
+              to="/privacy"
+              className="whitespace-nowrap font-medium text-[#2E5E96] underline decoration-[#2E5E96]/40 underline-offset-2 transition-colors hover:text-[#244D7D] focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+            >
+              How your data is handled
+            </Link>
           </span>
         </div>
 

@@ -275,6 +275,19 @@ export function deleteReport(reportId, { signal } = {}) {
 }
 
 /**
+ * DELETE /api/v1/reports
+ * Delete all saved reports for the current browser.
+ */
+export function deleteAllReports({ signal } = {}) {
+  return apiRequest('/api/v1/reports', {
+    method: 'DELETE',
+    headers: CLIENT_HEADERS(),
+    timeoutMs: REQUEST_TIMEOUTS_MS.reports,
+    signal,
+  });
+}
+
+/**
  * POST /api/v1/chat
  */
 export function sendChatMessage({

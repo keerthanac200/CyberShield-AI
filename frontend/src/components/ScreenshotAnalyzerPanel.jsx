@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   Check,
@@ -263,7 +264,15 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
           <span>
             Privacy notice: Crop or blur passwords, OTPs, PINs, CVVs, or full card numbers
-            before uploading any screenshot.
+            before uploading any screenshot. Selected screenshots are processed in memory. OCR
+            text is returned to you and redacted before AI analysis or report storage. Uploaded
+            filenames are replaced with anonymous filenames.{' '}
+            <Link
+              to="/privacy"
+              className="whitespace-nowrap font-medium text-[#2E5E96] underline decoration-[#2E5E96]/40 underline-offset-2 transition-colors hover:text-[#244D7D] focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+            >
+              How your data is handled
+            </Link>
           </span>
         </div>
       </div>
@@ -309,6 +318,7 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
                   <button
                     type="button"
                     onClick={handleCopyExtracted}
+                    aria-describedby="clipboard-privacy-note"
                     className="cs-btn-secondary h-7.5 px-2.5 text-[11px]"
                   >
                     {copiedText ? (
@@ -335,6 +345,20 @@ export default function ScreenshotAnalyzerPanel({ onSwitchToMessageAnalyzer }) {
                 </div>
               )}
             </div>
+
+            {result.extracted_text && (
+              <div
+                id="clipboard-privacy-note"
+                role="note"
+                className="flex items-start gap-2 border-b border-[#E5E9F0] bg-[#F8F9FB] px-4 py-2 text-[11.5px] leading-relaxed text-[#475569]"
+              >
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
+                <span>
+                  Copied text may remain in your clipboard. Clear your clipboard if it contains
+                  sensitive information.
+                </span>
+              </div>
+            )}
 
             <div className="p-4">
               {result.extracted_text ? (

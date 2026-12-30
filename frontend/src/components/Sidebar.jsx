@@ -12,6 +12,7 @@ import {
   ScanSearch,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { NAV_ITEMS } from '../data/dashboardData.js';
@@ -29,6 +30,7 @@ const ICON_MAP = {
   LifeBuoy,
   FileBarChart2,
   Settings,
+  ShieldCheck,
 };
 
 const PRIMARY_IDS = new Set([
@@ -42,7 +44,7 @@ const PRIMARY_IDS = new Set([
   'emergency',
 ]);
 const PREVIEW_IDS = new Set(['threat-detection']);
-const SYSTEM_IDS = new Set(['settings']);
+const SYSTEM_IDS = new Set(['settings', 'privacy']);
 
 const STATUS_DOT = {
   online: 'bg-[#3F8F6B]',

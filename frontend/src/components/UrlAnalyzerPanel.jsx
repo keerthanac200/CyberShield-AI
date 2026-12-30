@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -283,7 +284,7 @@ export default function UrlAnalyzerPanel() {
           </div>
         )}
 
-        <div className="flex flex-col gap-3 border-t border-[#EDF0F5] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-t border-[#EDF0F5] pt-3.5 sm:flex-row sm:items-start sm:justify-between">
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#475569]">
             <input
               type="checkbox"
@@ -295,9 +296,18 @@ export default function UrlAnalyzerPanel() {
             <span>Include AI explanation (optional, may take slightly longer)</span>
           </label>
 
-          <div className="flex items-center gap-1.5 text-[11.5px] text-[#64748B]">
-            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Inspected safely without opening the URL.</span>
+          <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3 py-2 text-[11.5px] leading-relaxed text-[#475569] sm:max-w-md">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
+            <span>
+              Inspected safely without opening the URL. URL analysis uses static inspection;
+              CyberShield AI does not visit the submitted website.{' '}
+              <Link
+                to="/privacy"
+                className="whitespace-nowrap font-medium text-[#2E5E96] underline decoration-[#2E5E96]/40 underline-offset-2 transition-colors hover:text-[#244D7D] focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+              >
+                How your data is handled
+              </Link>
+            </span>
           </div>
         </div>
       </form>

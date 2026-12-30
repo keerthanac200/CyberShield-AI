@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -39,6 +39,7 @@ import {
   getReportDetail,
   getReportSummary,
   deleteReport,
+  deleteAllReports,
 } from '../services/cybershieldApi.js';
 
 const TYPE_OPTIONS = [
@@ -932,6 +933,7 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const [selectedReport, setSelectedReport] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -939,6 +941,8 @@ export default function ReportsPage() {
 
   const [reportPendingDelete, setReportPendingDelete] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [deleteAllPending, setDeleteAllPending] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
 
   const listAbortRef = useRef(null);
   const detailAbortRef = useRef(null);
@@ -1124,6 +1128,36 @@ export default function ReportsPage() {
     }
   };
 
+  const handleConfirmDeleteAll = async () => {
+    setDeletingAll(true);
+    setActionError('');
+
+    if (listAbortRef.current) {
+      listAbortRef.current.abort();
+    }
+
+    try {
+      const response = await deleteAllReports();
+      const deletedCount = Number(response?.deleted_count ?? 0);
+
+      setReports([]);
+      setTotal(0);
+      setTotalPages(1);
+      setPage(1);
+      setSummary(null);
+      setSelectedReport(null);
+      setDeleteAllPending(false);
+
+      setActionError('');
+      setSuccessMessage(`Deleted ${deletedCount} saved report(s).`);
+    } catch (err) {
+      setDeleteAllPending(false);
+      setActionError(err?.message || 'Unable to delete all reports.');
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeaderBanner
@@ -1264,6 +1298,54 @@ export default function ReportsPage() {
             </p>
           </div>
         </section>
+      </div>
+
+      {successMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-[#B8DCC5] bg-[#EFF8F1] px-4 py-3 text-[13px] text-[#27613A]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span>{successMessage}</span>
+            <button
+              type="button"
+              onClick={() => setSuccessMessage('')}
+              aria-label="Dismiss success message"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#475569] sm:max-w-xl">
+          <ShieldCheck
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]"
+            aria-hidden="true"
+          />
+          <span>
+            Your saved reports contain redacted analysis information and are associated with this
+            browser.{' '}
+            <Link
+              to="/privacy"
+              className="whitespace-nowrap font-medium text-[#2E5E96] underline decoration-[#2E5E96]/40 underline-offset-2 transition-colors hover:text-[#244D7D] focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-[#2E5E96]/30"
+            >
+              How your data is handled
+            </Link>
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setDeleteAllPending(true)}
+          disabled={deletingAll || loading || totalSavedCount === 0}
+          className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-[#E6C2C2] bg-white px-4 text-[13px] font-semibold text-[#9B3030] transition-colors hover:bg-[#FAEDED] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          Delete All My Reports
+        </button>
       </div>
 
       {/* Action error */}
@@ -1408,6 +1490,68 @@ export default function ReportsPage() {
         }}
         onConfirm={handleConfirmDelete}
       />
+
+      {deleteAllPending && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deletingAll) {
+              setDeleteAllPending(false);
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-all-title"
+            aria-describedby="delete-all-description"
+            className="w-full max-w-md rounded-xl border border-[#E6E5DF] bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="h-6 w-6 text-[#B45309]" />
+              <h2 id="delete-all-title" className="text-lg font-semibold text-[#202938]">
+                Delete all saved reports?
+              </h2>
+            </div>
+
+            <p id="delete-all-description" className="mt-4 text-sm leading-6 text-[#475569]">
+              This permanently deletes all saved analysis reports for this browser.
+              This action cannot be undone.
+            </p>
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => setDeleteAllPending(false)}
+                className="cs-btn-secondary h-10 px-4 text-sm"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={handleConfirmDeleteAll}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#A83232] px-4 text-sm font-semibold text-white hover:bg-[#8F2929] disabled:opacity-60"
+              >
+                {deletingAll ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Deleting...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Delete All
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
