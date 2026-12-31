@@ -72,12 +72,16 @@ jobs:
             echo "Attempting to pull Run #5 image ref: ${RUN5_IMAGE_REF}" | tee -a "${ACQ_LOG}"
             if docker pull "${RUN5_IMAGE_REF}" >> "${ACQ_LOG}" 2>&1; then
               docker tag "${RUN5_IMAGE_REF}" "${IMAGE_TAG}"
+              echo "acquisition_mode=pulled_ref" >> "${ACQ_LOG}"
               echo "image_source=pulled_run5_ref" >> "${ACQ_LOG}"
+              echo "pulled_image_ref=${RUN5_IMAGE_REF}" >> "${ACQ_LOG}"
               exit 0
             fi
             echo "WARNING: Pull failed; falling back to clean rebuild of ${EXPECTED_COMMIT}" | tee -a "${ACQ_LOG}"
+            echo "pull_fallback_reason=pull_failed" >> "${ACQ_LOG}"
           else
             echo "No run5_image_ref supplied (Run #5 image was built locally only and not pushed)." | tee -a "${ACQ_LOG}"
+            echo "pull_fallback_reason=no_ref_supplied" >> "${ACQ_LOG}"
           fi
 
           docker build \
@@ -85,18 +89,47 @@ jobs:
             --file backend/Dockerfile \
             --tag "${IMAGE_TAG}" \
             backend
-          echo "image_source=rebuilt_from_${EXPECTED_COMMIT}" >> "${ACQ_LOG}"
+          {
+            echo "acquisition_mode=rebuilt_from_source"
+            echo "evidence_type=reconstructed_image"
+            echo "source_commit=$(git rev-parse HEAD)"
+            echo "image_source=rebuilt_from_${EXPECTED_COMMIT}"
+            echo "WARNING: This is a reconstructed image rebuilt from source and is NOT the original Run #5 image."
+            echo "WARNING: Do NOT describe results from this run as exact Run #5 findings."
+          } >> "${ACQ_LOG}"
 
       - name: 'Verify image digest and baseline metadata against Run #5'
         env:
           FAIL_ON_MISMATCH: ${{ inputs.fail_on_digest_mismatch }}
         run: |
           set -euo pipefail
+          ACQ_LOG="${OUT_DIR}/00-image-acquisition.txt"
           CHECK_LOG="${OUT_DIR}/01-image-digest-check.txt"
+          ACTUAL_COMMIT="$(git rev-parse HEAD)"
           ACTUAL_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "${IMAGE_TAG}")"
+          ACQ_MODE="$(awk -F= '/^acquisition_mode=/{print $2; exit}' "${ACQ_LOG}")"
+          if [ -z "${ACQ_MODE}" ]; then
+            ACQ_MODE="unknown"
+          fi
+          if [ "${ACTUAL_IMAGE_ID}" = "${EXPECTED_RUN5_IMAGE_ID}" ]; then
+            DIGEST_MATCH="true"
+          else
+            DIGEST_MATCH="false"
+          fi
+          if [ "${ACQ_MODE}" = "pulled_ref" ] && [ "${DIGEST_MATCH}" = "true" ]; then
+            EVIDENCE_TYPE="exact_run5_image"
+          elif [ "${ACQ_MODE}" = "pulled_ref" ]; then
+            EVIDENCE_TYPE="pulled_image_digest_mismatch"
+          else
+            EVIDENCE_TYPE="reconstructed_image"
+          fi
           {
+            echo "acquisition_mode=${ACQ_MODE}"
+            echo "evidence_type=${EVIDENCE_TYPE}"
+            echo "source_commit=${ACTUAL_COMMIT}"
             echo "expected_run5_image_id=${EXPECTED_RUN5_IMAGE_ID}"
             echo "actual_image_id=${ACTUAL_IMAGE_ID}"
+            echo "digest_match=${DIGEST_MATCH}"
             echo "repo_tags=$(docker image inspect --format '{{json .RepoTags}}' "${IMAGE_TAG}")"
             echo "repo_digests=$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE_TAG}")"
             echo "architecture=$(docker image inspect --format '{{.Architecture}}' "${IMAGE_TAG}")"
@@ -105,15 +138,18 @@ jobs:
             echo "size_bytes=$(docker image inspect --format '{{.Size}}' "${IMAGE_TAG}")"
             echo "user=$(docker image inspect --format '{{.Config.User}}' "${IMAGE_TAG}")"
             echo "root_fs_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "${IMAGE_TAG}")"
-            if [ "${ACTUAL_IMAGE_ID}" = "${EXPECTED_RUN5_IMAGE_ID}" ]; then
-              echo "digest_match=true"
+            if [ "${EVIDENCE_TYPE}" = "exact_run5_image" ]; then
+              echo "NOTE: Pulled image ImageID matches expected Run #5 ImageID."
+            elif [ "${EVIDENCE_TYPE}" = "pulled_image_digest_mismatch" ]; then
+              echo "WARNING: Pulled image ImageID does NOT match expected Run #5 ImageID. This is NOT the original Run #5 image."
+              echo "WARNING: Do NOT describe results from this run as exact Run #5 findings. Compare 02-os-and-pkg-inventory.txt against the original Trivy Run #5 inventory before changing Section G classifications."
             else
-              echo "digest_match=false"
-              echo "NOTE: Rebuilt images typically produce a new ImageID due to build timestamps or upstream python:3.14-slim/mirror updates. Compare 02-os-and-pkg-inventory.txt against Run #5 Trivy JSON."
+              echo "WARNING: This is a reconstructed image rebuilt from commit ${ACTUAL_COMMIT} and is NOT the original Run #5 image."
+              echo "WARNING: Do NOT describe results from this run as exact Run #5 findings. Compare 02-os-and-pkg-inventory.txt against the original Trivy Run #5 inventory before changing Section G classifications."
             fi
           } > "${CHECK_LOG}"
           cat "${CHECK_LOG}"
-          if [ "${FAIL_ON_MISMATCH}" = "true" ] && [ "${ACTUAL_IMAGE_ID}" != "${EXPECTED_RUN5_IMAGE_ID}" ]; then
+          if [ "${FAIL_ON_MISMATCH}" = "true" ] && [ "${DIGEST_MATCH}" != "true" ]; then
             echo "ERROR: ImageID does not match Run #5 ImageID and fail_on_digest_mismatch=true." >&2
             exit 1
           fi
@@ -352,10 +388,67 @@ jobs:
                  -o -name "libsqlite3*" -o -name "libacl*" -o -name "libmount*" \) 2>/dev/null | sort
           } > "${OUT_DIR}/07-nm-symbols.txt" 2>&1
 
-          {
-            cd "${OUT_DIR}"
-            sha256sum *.txt > SHA256SUMS.txt
+      - name: Write evidence provenance summary and checksums
+        if: always() && hashFiles('native-audit/evidence/*') != ''
+        run: |
+          set -euo pipefail
+          CHECK_LOG="${OUT_DIR}/01-image-digest-check.txt"
+          SUMMARY_LOG="${OUT_DIR}/08-evidence-summary.txt"
+          get_field() {
+            local key="$1"
+            if [ -f "${CHECK_LOG}" ]; then
+              awk -F= -v k="${key}" '$1==k{sub($1"=",""); print; exit}' "${CHECK_LOG}"
+            fi
           }
+          EVIDENCE_TYPE="$(get_field evidence_type)"
+          ACQ_MODE="$(get_field acquisition_mode)"
+          SRC_COMMIT="$(get_field source_commit)"
+          EXP_ID="$(get_field expected_run5_image_id)"
+          ACT_ID="$(get_field actual_image_id)"
+          MATCH="$(get_field digest_match)"
+          {
+            echo "=== NATIVE LIBRARY INSPECTION EVIDENCE SUMMARY ==="
+            echo "evidence_type=${EVIDENCE_TYPE:-unknown}"
+            echo "acquisition_mode=${ACQ_MODE:-unknown}"
+            echo "source_commit=${SRC_COMMIT:-$(git rev-parse HEAD)}"
+            echo "expected_run5_image_id=${EXP_ID:-${EXPECTED_RUN5_IMAGE_ID}}"
+            echo "actual_image_id=${ACT_ID:-unavailable}"
+            echo "digest_match=${MATCH:-false}"
+            echo ""
+            if [ "${EVIDENCE_TYPE:-unknown}" = "exact_run5_image" ]; then
+              echo "PROVENANCE: Pulled image ImageID matches expected Trivy Run #5 ImageID."
+            else
+              echo "WARNING: This inspection did NOT run against the original verified Run #5 image."
+              echo "WARNING: Do NOT describe these results as exact Run #5 findings."
+            fi
+            echo "REQUIRED CHECK: Compare 02-os-and-pkg-inventory.txt against the original Trivy Run #5 inventory (trivy-report.json) before changing any Section G classifications."
+            echo "NOTE: /etc/resolv.conf captured in 02-os-and-pkg-inventory.txt reflects the CI runner container, not production hosting."
+          } > "${SUMMARY_LOG}"
+          cat "${SUMMARY_LOG}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## Native Library Inspection Evidence Summary"
+              echo ""
+              echo "- **Evidence type:** \`${EVIDENCE_TYPE:-unknown}\`"
+              echo "- **Acquisition mode:** \`${ACQ_MODE:-unknown}\`"
+              echo "- **Source commit:** \`${SRC_COMMIT:-$(git rev-parse HEAD)}\`"
+              echo "- **Expected Run #5 ImageID:** \`${EXP_ID:-${EXPECTED_RUN5_IMAGE_ID}}\`"
+              echo "- **Actual ImageID:** \`${ACT_ID:-unavailable}\`"
+              echo "- **Digest match:** \`${MATCH:-false}\`"
+              echo ""
+              if [ "${EVIDENCE_TYPE:-unknown}" != "exact_run5_image" ]; then
+                echo "> **WARNING:** This is **not** the original Trivy Run #5 image. Do **not** describe these results as exact Run #5 findings."
+                echo ""
+              fi
+              echo "> **Required check:** Compare \`02-os-and-pkg-inventory.txt\` against the original Trivy Run #5 inventory before changing any Section G classifications."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          (
+            cd "${OUT_DIR}"
+            rm -f SHA256SUMS.txt SHA256SUMS.tmp
+            sha256sum *.txt > SHA256SUMS.tmp
+            mv SHA256SUMS.tmp SHA256SUMS.txt
+          )
 
       - name: Upload native-library inspection evidence artifact
         if: always() && hashFiles('native-audit/evidence/*') != ''
