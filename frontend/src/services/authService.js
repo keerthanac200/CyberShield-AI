@@ -5,6 +5,7 @@ const REFRESH_BUFFER_MS = 30_000;
 const AUTH_TIMEOUT_MS = 15_000;
 const LEGACY_CLIENT_ID_KEY = 'cybershield_client_id';
 const REFRESH_TOKEN_STORAGE_KEY = 'cybershield_refresh_token';
+const ROTATED_FINGERPRINTS_STORAGE_KEY = 'cybershield_rotated_refresh_fingerprints';
 const REFRESH_LOCK_NAME = 'cybershield_auth_refresh';
 const AUTH_SYNC_CHANNEL_NAME = 'cybershield_auth_sync';
 const MAX_TRACKED_ROTATED_FINGERPRINTS = 20;
@@ -86,11 +87,88 @@ function fingerprintToken(token) {
 
 function recordRotatedFingerprint(fingerprint) {
   if (typeof fingerprint !== 'string' || !fingerprint) return;
+  rotatedTokenFingerprints.delete(fingerprint);
   rotatedTokenFingerprints.add(fingerprint);
   while (rotatedTokenFingerprints.size > MAX_TRACKED_ROTATED_FINGERPRINTS) {
     const oldest = rotatedTokenFingerprints.values().next().value;
     rotatedTokenFingerprints.delete(oldest);
   }
+}
+
+function createRefreshCoordinationUnavailableError() {
+  const error = new Error(
+    'Unable to safely refresh session because shared browser storage is unavailable.'
+  );
+  error.code = 'refresh_storage_unavailable';
+  return error;
+}
+
+function getSharedLocalStorage() {
+  let storage;
+  try {
+    storage = globalThis.localStorage;
+  } catch {
+    throw createRefreshCoordinationUnavailableError();
+  }
+  if (
+    !storage ||
+    typeof storage.getItem !== 'function' ||
+    typeof storage.setItem !== 'function'
+  ) {
+    throw createRefreshCoordinationUnavailableError();
+  }
+  return storage;
+}
+
+function readPersistedRotatedFingerprints() {
+  const storage = getSharedLocalStorage();
+  let raw;
+  try {
+    raw = storage.getItem(ROTATED_FINGERPRINTS_STORAGE_KEY);
+  } catch {
+    throw createRefreshCoordinationUnavailableError();
+  }
+
+  if (raw === null || raw === undefined || raw === '') {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const deduped = [];
+    const seen = new Set();
+    for (const entry of parsed) {
+      if (typeof entry === 'string' && entry.length > 0 && !seen.has(entry)) {
+        seen.add(entry);
+        deduped.push(entry);
+      }
+    }
+    return deduped.slice(-MAX_TRACKED_ROTATED_FINGERPRINTS);
+  } catch {
+    // Treat corrupt JSON safely as empty; writability is verified below
+    // before any refresh request is sent.
+    return [];
+  }
+}
+
+function writePersistedRotatedFingerprints(fingerprints) {
+  const storage = getSharedLocalStorage();
+  const bounded = fingerprints.slice(-MAX_TRACKED_ROTATED_FINGERPRINTS);
+  try {
+    storage.setItem(ROTATED_FINGERPRINTS_STORAGE_KEY, JSON.stringify(bounded));
+  } catch {
+    throw createRefreshCoordinationUnavailableError();
+  }
+}
+
+function persistRotatedFingerprint(fingerprint) {
+  if (typeof fingerprint !== 'string' || !fingerprint) return;
+  const current = readPersistedRotatedFingerprints().filter((fp) => fp !== fingerprint);
+  current.push(fingerprint);
+  writePersistedRotatedFingerprints(current);
 }
 
 function initAuthSyncChannel() {
@@ -400,10 +478,16 @@ export async function refreshSession(options = {}) {
       return session.accessToken;
     }
 
-    // If another same-origin tab (e.g., a duplicated tab) already rotated this
-    // exact refresh token while we waited for the lock, do not replay it to the
-    // backend or we risk triggering refresh-token reuse revocation.
-    if (rotatedTokenFingerprints.has(currentFingerprint)) {
+    // Read shared synchronous localStorage inside the exclusive Web Lock so a
+    // tab acquiring the lock before async BroadcastChannel delivery still sees
+    // fingerprints rotated by another same-origin tab. Fail closed if shared
+    // storage cannot be read or written.
+    const persistedFingerprints = readPersistedRotatedFingerprints();
+    if (
+      rotatedTokenFingerprints.has(currentFingerprint) ||
+      persistedFingerprints.includes(currentFingerprint)
+    ) {
+      recordRotatedFingerprint(currentFingerprint);
       if (session.refreshToken === currentRefreshToken) {
         clearSession();
       }
@@ -413,6 +497,10 @@ export async function refreshSession(options = {}) {
       error.code = 'stale_refresh_token';
       throw error;
     }
+
+    // Verify shared storage is writable before consuming the rotating refresh
+    // token on the backend. Never proceed with an uncoordinated refresh.
+    writePersistedRotatedFingerprints(persistedFingerprints);
 
     try {
       const data = await authRequest('/api/v1/auth/refresh', {
@@ -426,6 +514,14 @@ export async function refreshSession(options = {}) {
       });
 
       const accessToken = saveSession(data, generation);
+      try {
+        persistRotatedFingerprint(currentFingerprint);
+      } catch {
+        // Storage writability was verified before the request; if a late write
+        // error occurs after the backend already rotated the token, record it
+        // in memory, keep the new session, and still notify peers.
+        recordRotatedFingerprint(currentFingerprint);
+      }
       notifyTokenRotated(currentRefreshToken);
       return accessToken;
     } catch (error) {

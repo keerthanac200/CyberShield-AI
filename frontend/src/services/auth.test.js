@@ -50,6 +50,7 @@ Object.defineProperty(globalThis, 'navigator', {
 });
 
 const REFRESH_STORAGE_KEY = 'cybershield_refresh_token';
+const ROTATED_FINGERPRINTS_STORAGE_KEY = 'cybershield_rotated_refresh_fingerprints';
 
 const {
   clearAuthSession,
@@ -105,6 +106,7 @@ globalThis.fetch = async (url, options = {}) => {
 
 beforeEach(() => {
   clearAuthSession();
+  storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
   fetchCalls = [];
   mockFetchImpl = async () => jsonResponse({});
 });
@@ -698,7 +700,19 @@ describe('persistent session recovery with sessionStorage', () => {
     await refreshSession();
     assert.equal(sessionStorageMap.size, 1);
     assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-s2');
-    assert.equal(storageMap.size, 1);
+    // localStorage may contain only unrelated settings and non-reversible
+    // rotated token fingerprints—never raw access or refresh tokens.
+    assert.equal(storageMap.size, 2);
+    assert.equal(storageMap.get('unrelated_setting'), 'keep-me');
+    const persistedRaw = storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    assert.equal(typeof persistedRaw, 'string');
+    const persistedList = JSON.parse(persistedRaw);
+    assert.equal(Array.isArray(persistedList), true);
+    assert.equal(persistedList.length, 1);
+    assert.equal(persistedRaw.includes('refresh-s1'), false);
+    assert.equal(persistedRaw.includes('refresh-s2'), false);
+    assert.equal(persistedRaw.includes('access-s1'), false);
+    assert.equal(persistedRaw.includes('access-s2'), false);
 
     await logout();
     assert.equal(sessionStorageMap.size, 0);
@@ -965,6 +979,304 @@ describe('duplicate-tab refresh coordination', () => {
           value: originalNavigator,
         });
       }
+    }
+  });
+
+  it('prevents replay when Tab B acquires the Web Lock before async BroadcastChannel delivery', async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalNavigator = globalThis.navigator;
+    const originalSessionStorage = globalThis.sessionStorage;
+    const originalLocalStorage = globalThis.localStorage;
+
+    const channels = [];
+    const broadcastedPayloads = [];
+    const deferredMessages = [];
+
+    class DeferredBroadcastChannel {
+      constructor(name) {
+        this.name = name;
+        this.listeners = [];
+        channels.push(this);
+      }
+      addEventListener(type, fn) {
+        if (type === 'message') this.listeners.push(fn);
+      }
+      removeEventListener(type, fn) {
+        this.listeners = this.listeners.filter((l) => l !== fn);
+      }
+      postMessage(data) {
+        broadcastedPayloads.push(data);
+        // Queue message for manual deferred delivery instead of dispatching synchronously.
+        for (const ch of channels) {
+          if (ch !== this && ch.name === this.name) {
+            for (const fn of ch.listeners) {
+              deferredMessages.push(() => fn({ data }));
+            }
+          }
+        }
+      }
+      close() {}
+    }
+
+    const deferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    // Deterministic manual Web Lock controller (no setTimeout / timing luck).
+    const lockWaiters = [];
+    let lockHeld = false;
+    const acquireLock = () => {
+      if (!lockHeld) {
+        lockHeld = true;
+        return Promise.resolve();
+      }
+      const gate = deferred();
+      lockWaiters.push(gate);
+      return gate.promise;
+    };
+    const releaseLock = () => {
+      const next = lockWaiters.shift();
+      if (next) {
+        next.resolve();
+      } else {
+        lockHeld = false;
+      }
+    };
+
+    const tabBWaitingForLock = deferred();
+    let lockRequests = 0;
+
+    globalThis.BroadcastChannel = DeferredBroadcastChannel;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: async (_name, _opts, fn) => {
+            lockRequests += 1;
+            const requestIndex = lockRequests;
+            if (requestIndex === 2) {
+              tabBWaitingForLock.resolve();
+            }
+            await acquireLock();
+            globalThis.sessionStorage = makeStorage(
+              requestIndex === 1 ? tabAStorage : tabBStorage
+            );
+            try {
+              return await fn();
+            } finally {
+              releaseLock();
+            }
+          },
+        },
+      },
+    });
+
+    const sharedLocalMap = new Map();
+    globalThis.localStorage = {
+      getItem: (key) => sharedLocalMap.get(key) ?? null,
+      setItem: (key, value) => sharedLocalMap.set(key, String(value)),
+      removeItem: (key) => sharedLocalMap.delete(key),
+      clear: () => sharedLocalMap.clear(),
+    };
+
+    const tabAStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-async-1']]);
+    const tabBStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-async-1']]);
+    const makeStorage = (map) => ({
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+      clear: () => map.clear(),
+    });
+
+    let tabA;
+    let tabB;
+    try {
+      globalThis.sessionStorage = makeStorage(tabAStorage);
+      tabA = await import('./authService.js?asynctab=A');
+
+      globalThis.sessionStorage = makeStorage(tabBStorage);
+      tabB = await import('./authService.js?asynctab=B');
+
+      const consumedTokens = new Set();
+      let familyRevoked = false;
+      let refreshCalls = 0;
+      const tabARefreshGate = deferred();
+      const tabARefreshStarted = deferred();
+
+      mockFetchImpl = async (url, options) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          refreshCalls += 1;
+          const body = JSON.parse(options.body);
+          if (consumedTokens.has(body.refresh_token)) {
+            familyRevoked = true;
+            return jsonResponse({ detail: 'Refresh token reuse detected' }, 401);
+          }
+          tabARefreshStarted.resolve();
+          await tabARefreshGate.promise;
+          consumedTokens.add(body.refresh_token);
+          return jsonResponse(makeSessionPayload('async-2', 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      // Start Tab A and wait until it holds the Web Lock and issued its refresh call.
+      const promiseA = tabA.refreshSession();
+      await tabARefreshStarted.promise;
+
+      // Start Tab B and wait until it is queued behind Tab A on the Web Lock.
+      const promiseB = tabB.refreshSession();
+      await tabBWaitingForLock.promise;
+
+      // Allow Tab A to complete rotation and release the Web Lock.
+      // Notice: deferredMessages are NOT flushed yet, so Tab B acquires the lock
+      // strictly BEFORE receiving Tab A's BroadcastChannel message.
+      tabARefreshGate.resolve();
+
+      const [resA, resB] = await Promise.allSettled([promiseA, promiseB]);
+
+      // Confirm BroadcastChannel message was still queued when both settled.
+      assert.equal(deferredMessages.length, 1);
+
+      assert.equal(resA.status, 'fulfilled');
+      assert.equal(resA.value, 'access-async-2');
+      assert.equal(resB.status, 'rejected');
+      assert.equal(resB.reason.code, 'stale_refresh_token');
+
+      assert.equal(refreshCalls, 1);
+      assert.equal(familyRevoked, false);
+      assert.equal(tabA.hasActiveSession(), true);
+      assert.equal(tabAStorage.get(REFRESH_STORAGE_KEY), 'refresh-async-2');
+      assert.equal(tabB.hasActiveSession(), false);
+      assert.equal(tabBStorage.has(REFRESH_STORAGE_KEY), false);
+
+      // Verify shared localStorage contains only non-reversible fingerprints.
+      const persistedRaw = sharedLocalMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      assert.equal(typeof persistedRaw, 'string');
+      const persistedList = JSON.parse(persistedRaw);
+      assert.equal(Array.isArray(persistedList), true);
+      assert.equal(persistedList.length, 1);
+      assert.equal(persistedRaw.includes('refresh-async-1'), false);
+      assert.equal(persistedRaw.includes('refresh-async-2'), false);
+      assert.equal(persistedRaw.includes('access-async-2'), false);
+
+      // Now deliver the deferred BroadcastChannel message and confirm no raw token leakage.
+      for (const deliver of deferredMessages.splice(0)) {
+        deliver();
+      }
+      assert.equal(broadcastedPayloads.length, 1);
+      const serialized = JSON.stringify(broadcastedPayloads[0]);
+      assert.equal(serialized.includes('refresh-async-1'), false);
+      assert.equal(serialized.includes('refresh-async-2'), false);
+      assert.equal(serialized.includes('access-async-2'), false);
+      assert.equal(broadcastedPayloads[0].type, 'token_rotated');
+      assert.equal(typeof broadcastedPayloads[0].fingerprint, 'string');
+    } finally {
+      tabA?.clearAuthSession();
+      tabA?.closeAuthSyncChannel();
+      tabB?.clearAuthSession();
+      tabB?.closeAuthSyncChannel();
+      globalThis.BroadcastChannel = originalBroadcastChannel;
+      globalThis.sessionStorage = originalSessionStorage;
+      globalThis.localStorage = originalLocalStorage;
+      if (originalNavigator === undefined) {
+        delete globalThis.navigator;
+      } else {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: originalNavigator,
+        });
+      }
+    }
+  });
+
+  it('fails closed when shared localStorage is unavailable, blocked, or unwritable', async () => {
+    const originalLocalStorage = globalThis.localStorage;
+    const failureModes = [
+      { name: 'missing', storage: undefined, reload: 'ls-missing' },
+      {
+        name: 'blocked-read',
+        storage: {
+          getItem: () => {
+            throw new Error('SecurityError');
+          },
+          setItem: () => {},
+        },
+        reload: 'ls-read-err',
+      },
+      {
+        name: 'unwritable',
+        storage: {
+          getItem: () => null,
+          setItem: () => {
+            throw new Error('QuotaExceededError');
+          },
+        },
+        reload: 'ls-write-err',
+      },
+    ];
+
+    try {
+      for (const mode of failureModes) {
+        fetchCalls = [];
+        globalThis.localStorage = mode.storage;
+        sessionStorageMap.set(REFRESH_STORAGE_KEY, `refresh-${mode.reload}`);
+        const mod = await import(`./authService.js?${mode.reload}=1`);
+        try {
+          mockFetchImpl = async () => {
+            throw new Error(`Refresh must not be sent when localStorage is ${mode.name}`);
+          };
+
+          await assert.rejects(
+            () => mod.refreshSession(),
+            (err) => err.code === 'refresh_storage_unavailable',
+            `${mode.name} must fail closed with refresh_storage_unavailable`
+          );
+          assert.equal(fetchCalls.length, 0);
+          assert.equal(
+            sessionStorageMap.get(REFRESH_STORAGE_KEY),
+            `refresh-${mode.reload}`
+          );
+        } finally {
+          mod.clearAuthSession();
+          mod.closeAuthSyncChannel();
+        }
+      }
+    } finally {
+      globalThis.localStorage = originalLocalStorage;
+    }
+  });
+
+  it('recovers cleanly from corrupt localStorage fingerprint data and persists rotated fingerprint', async () => {
+    storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, '{not-valid-json');
+    sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-corrupt-1');
+    const mod = await import('./authService.js?corrupt=1');
+
+    try {
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          return jsonResponse(makeSessionPayload('corrupt-2', 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      const token = await mod.refreshSession();
+      assert.equal(token, 'access-corrupt-2');
+
+      const raw = storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      const parsed = JSON.parse(raw);
+      assert.equal(Array.isArray(parsed), true);
+      assert.equal(parsed.length, 1);
+      assert.equal(raw.includes('refresh-corrupt-1'), false);
+      assert.equal(raw.includes('refresh-corrupt-2'), false);
+    } finally {
+      mod.clearAuthSession();
+      mod.closeAuthSyncChannel();
     }
   });
 });

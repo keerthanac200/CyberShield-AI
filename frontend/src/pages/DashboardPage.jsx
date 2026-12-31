@@ -8,6 +8,7 @@ import {
   CloudOff,
   Cpu,
   FileBarChart2,
+  Gauge,
   GraduationCap,
   Image as ImageIcon,
   ImageUp,
@@ -169,6 +170,11 @@ function formatDate(value) {
   }).format(date);
 }
 
+function normalizeAverageScore(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(value);
+}
+
 function classifyReportsError(err) {
   const status = typeof err?.status === 'number' ? err.status : null;
   const fallbackMessage =
@@ -255,6 +261,8 @@ export default function DashboardPage() {
 
   const [recentReports, setRecentReports] = useState([]);
   const [totalReports, setTotalReports] = useState(null);
+  const [averageRiskScore, setAverageRiskScore] = useState(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState(null);
   const abortRef = useRef(null);
@@ -268,6 +276,7 @@ export default function DashboardPage() {
 
     setReportsLoading(true);
     setReportsError(null);
+    setSummaryError(false);
 
     try {
       const [listResult, summaryResult] = await Promise.allSettled([
@@ -276,6 +285,16 @@ export default function DashboardPage() {
       ]);
 
       if (controller.signal.aborted) return;
+
+      if (summaryResult.status === 'fulfilled') {
+        setAverageRiskScore(
+          normalizeAverageScore(summaryResult.value?.average_risk_score)
+        );
+        setSummaryError(false);
+      } else if (summaryResult.reason?.code !== 'aborted') {
+        setAverageRiskScore(null);
+        setSummaryError(true);
+      }
 
       if (listResult.status === 'fulfilled') {
         const res = listResult.value;
@@ -297,6 +316,8 @@ export default function DashboardPage() {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setRecentReports([]);
       setTotalReports(null);
+      setAverageRiskScore(null);
+      setSummaryError(true);
       setReportsError(classifyReportsError(err));
     } finally {
       if (abortRef.current === controller) {
@@ -371,7 +392,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Live Backend Overview Strip (Strictly real backend data only) */}
-      <section aria-label="Live backend status and report total" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <section aria-label="Live backend status and report total" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="cs-card flex items-center justify-between gap-4 p-5">
           <div className="min-w-0 space-y-1">
             <p className="text-xs font-medium text-[#64748B]">Total Saved Reports</p>
@@ -392,6 +413,38 @@ export default function DashboardPage() {
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
             <FileBarChart2 className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+          </div>
+        </div>
+
+        <div className="cs-card flex items-center justify-between gap-4 p-5">
+          <div className="min-w-0 space-y-1">
+            <p className="text-xs font-medium text-[#64748B]">Average Risk Score</p>
+            {reportsLoading ? (
+              <div className="mt-1.5 h-8 w-20 animate-pulse rounded bg-[#EDF0F5]" />
+            ) : summaryError ? (
+              <p className="text-[14px] font-semibold text-[#872B2B]">Unavailable</p>
+            ) : averageRiskScore === null ? (
+              <p className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#64748B] tabular-nums">
+                —
+              </p>
+            ) : (
+              <p className="flex items-baseline gap-1">
+                <span className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
+                  {averageRiskScore}
+                </span>
+                <span className="text-xs font-medium text-[#64748B]">/ 100</span>
+              </p>
+            )}
+            <p className="truncate text-[11.5px] text-[#64748B]">
+              {summaryError
+                ? 'Could not load report summary'
+                : averageRiskScore === null
+                ? 'No scored reports yet'
+                : 'Across saved backend reports'}
+            </p>
+          </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]">
+            <Gauge className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
           </div>
         </div>
 
