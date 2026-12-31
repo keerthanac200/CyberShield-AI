@@ -12,6 +12,7 @@ let session = {
   accessExpiresAt: 0,
 };
 
+let sessionGeneration = 0;
 let sessionPromise = null;
 let refreshPromise = null;
 
@@ -43,6 +44,19 @@ function clearSession() {
     refreshToken: null,
     accessExpiresAt: 0,
   };
+}
+
+function invalidateSession() {
+  sessionGeneration += 1;
+  clearSession();
+  sessionPromise = null;
+  refreshPromise = null;
+}
+
+function createSessionInvalidatedError() {
+  const error = new Error('Session was invalidated before authentication completed.');
+  error.code = 'aborted';
+  return error;
 }
 
 async function authRequest(path, { allowEmptyResponse = false, ...options } = {}) {
@@ -114,7 +128,11 @@ async function authRequest(path, { allowEmptyResponse = false, ...options } = {}
   }
 }
 
-function saveSession(data) {
+function saveSession(data, expectedGeneration) {
+  if (expectedGeneration !== sessionGeneration) {
+    throw createSessionInvalidatedError();
+  }
+
   if (
     typeof data.access_token !== 'string' ||
     !data.access_token.trim() ||
@@ -150,18 +168,23 @@ export async function createSession() {
     return sessionPromise;
   }
 
-  sessionPromise = (async () => {
+  const generation = sessionGeneration;
+  const currentPromise = (async () => {
     const data = await authRequest('/api/v1/auth/session', {
       method: 'POST',
     });
 
-    return saveSession(data);
+    return saveSession(data, generation);
   })();
 
+  sessionPromise = currentPromise;
+
   try {
-    return await sessionPromise;
+    return await currentPromise;
   } finally {
-    sessionPromise = null;
+    if (sessionPromise === currentPromise) {
+      sessionPromise = null;
+    }
   }
 }
 
@@ -188,9 +211,10 @@ export async function refreshSession(options = {}) {
     throw error;
   }
 
+  const generation = sessionGeneration;
   const currentRefreshToken = session.refreshToken;
 
-  refreshPromise = (async () => {
+  const currentPromise = (async () => {
     try {
       const data = await authRequest('/api/v1/auth/refresh', {
         method: 'POST',
@@ -202,9 +226,12 @@ export async function refreshSession(options = {}) {
         }),
       });
 
-      return saveSession(data);
+      return saveSession(data, generation);
     } catch (error) {
-      if (error.status === 401 || error.status === 403) {
+      if (
+        generation === sessionGeneration &&
+        (error.status === 401 || error.status === 403)
+      ) {
         clearSession();
       }
 
@@ -212,10 +239,14 @@ export async function refreshSession(options = {}) {
     }
   })();
 
+  refreshPromise = currentPromise;
+
   try {
-    return await refreshPromise;
+    return await currentPromise;
   } finally {
-    refreshPromise = null;
+    if (refreshPromise === currentPromise) {
+      refreshPromise = null;
+    }
   }
 }
 
@@ -245,28 +276,62 @@ export async function getValidAccessToken() {
   }
 }
 
+/**
+ * Return a valid access token if a session already exists, refreshing if needed.
+ * Never creates a new session. Returns null when no usable session is available.
+ */
+export async function getExistingAccessToken() {
+  if (!session.accessToken && !session.refreshToken) {
+    return null;
+  }
+
+  const expiresSoon =
+    !session.accessToken ||
+    session.accessExpiresAt <= Date.now() + REFRESH_BUFFER_MS;
+
+  if (!expiresSoon) {
+    return session.accessToken;
+  }
+
+  if (!session.refreshToken) {
+    return session.accessToken && session.accessExpiresAt > Date.now()
+      ? session.accessToken
+      : null;
+  }
+
+  try {
+    return await refreshSession();
+  } catch {
+    if (session.accessToken && session.accessExpiresAt > Date.now()) {
+      return session.accessToken;
+    }
+
+    return null;
+  }
+}
+
 export async function logout() {
   const accessToken = session.accessToken;
   const refreshToken = session.refreshToken;
 
-  try {
-    if (refreshToken) {
-      await authRequest('/api/v1/auth/logout', {
-        method: 'POST',
-        allowEmptyResponse: true,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessToken
-            ? { Authorization: `Bearer ${accessToken}` }
-            : {}),
-        },
-        body: JSON.stringify({
-          refresh_token: refreshToken,
-        }),
-      });
-    }
-  } finally {
-    clearSession();
+  // Invalidate immediately so any in-flight createSession/refreshSession
+  // cannot restore credentials after logout begins.
+  invalidateSession();
+
+  if (refreshToken) {
+    await authRequest('/api/v1/auth/logout', {
+      method: 'POST',
+      allowEmptyResponse: true,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken
+          ? { Authorization: `Bearer ${accessToken}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        refresh_token: refreshToken,
+      }),
+    });
   }
 }
 
@@ -279,5 +344,5 @@ export function hasActiveSession() {
 }
 
 export function clearAuthSession() {
-  clearSession();
+  invalidateSession();
 }

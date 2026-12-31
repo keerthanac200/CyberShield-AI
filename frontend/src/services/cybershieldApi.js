@@ -58,6 +58,7 @@ export function analyzeMessage(
   return apiRequest('/api/v1/analyze/message', {
     method: 'POST',
     body,
+    optionalAuth: true,
     timeoutMs: REQUEST_TIMEOUTS_MS.message,
     signal,
   });
@@ -122,6 +123,7 @@ export function analyzeScreenshot(file, { signal } = {}) {
   return apiRequest('/api/v1/analyze/screenshot', {
     method: 'POST',
     body: formData,
+    optionalAuth: true,
     timeoutMs: REQUEST_TIMEOUTS_MS.screenshot,
     signal,
   });
@@ -166,6 +168,7 @@ export function analyzeUrl(
       url: trimmed,
       include_ai: Boolean(includeAi),
     },
+    optionalAuth: true,
     timeoutMs: REQUEST_TIMEOUTS_MS.url,
     signal,
   });

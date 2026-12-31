@@ -1,6 +1,7 @@
 import { DEFAULT_API_BASE_URL, REQUEST_TIMEOUTS_MS } from './apiConstants.js';
 import {
   clearAuthSession,
+  getExistingAccessToken,
   getValidAccessToken,
   refreshSession,
 } from './authService.js';
@@ -137,6 +138,7 @@ export async function apiRequest(
     signal = undefined,
     headers = {},
     requiresAuth = false,
+    optionalAuth = false,
   } = {},
   _hasRetried = false
 ) {
@@ -163,6 +165,18 @@ export async function apiRequest(
     }
 
     requestHeaders.Authorization = `Bearer ${accessToken}`;
+  } else if (optionalAuth) {
+    if (signal?.aborted) {
+      throw new ApiError('Request was cancelled.', { code: 'aborted' });
+    }
+
+    accessToken = await getExistingAccessToken();
+
+    if (accessToken) {
+      requestHeaders.Authorization = `Bearer ${accessToken}`;
+    } else {
+      delete requestHeaders.Authorization;
+    }
   } else {
     delete requestHeaders.Authorization;
   }
@@ -200,19 +214,26 @@ export async function apiRequest(
     }
 
     if (!response.ok) {
-      if (requiresAuth && response.status === 401) {
+      if ((requiresAuth || (optionalAuth && accessToken)) && response.status === 401) {
         if (!_hasRetried) {
           timeoutCtrl.cleanup();
 
           try {
             await refreshSession({ failedAccessToken: accessToken });
           } catch (refreshError) {
+            if (optionalAuth && !requiresAuth) {
+              return apiRequest(
+                path,
+                { method, body, timeoutMs, signal, headers, requiresAuth: false, optionalAuth: false },
+                true
+              );
+            }
             throw toApiError(refreshError);
           }
 
           return apiRequest(
             path,
-            { method, body, timeoutMs, signal, headers, requiresAuth },
+            { method, body, timeoutMs, signal, headers, requiresAuth, optionalAuth },
             true
           );
         }
