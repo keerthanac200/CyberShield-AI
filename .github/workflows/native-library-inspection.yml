@@ -1,0 +1,367 @@
+name: Native Library Exposure Inspection (Temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run5_image_ref:
+        description: 'Optional registry image ref for exact Run #5 image (leave empty to rebuild aa4b04e)'
+        required: false
+        default: ''
+        type: string
+      fail_on_digest_mismatch:
+        description: 'Abort if image ID differs from Run #5 ImageID (recommended when pulling Run #5 image)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-library-inspection-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPECTED_COMMIT: aa4b04e00edb9433c94e70e5f5edc8a7754ee8a2
+  EXPECTED_RUN5_IMAGE_ID: sha256:c4a1bfa4611d93443779322ef95df57b412b18b517e9f8a14533e957533c56d3
+  IMAGE_TAG: cybershield-backend:native-audit-${{ github.run_id }}
+  OUT_DIR: native-audit/evidence
+  ROOTFS_DIR: native-audit/rootfs
+
+jobs:
+  inspect-native-libs:
+    name: Read-Only Native Library Inspection
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Prepare output directories
+        run: |
+          mkdir -p "${OUT_DIR}" "${ROOTFS_DIR}"
+
+      - name: 'Checkout exact Run #5 commit'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: aa4b04e00edb9433c94e70e5f5edc8a7754ee8a2
+          persist-credentials: false
+
+      - name: Verify exact checked-out commit SHA
+        run: |
+          set -euo pipefail
+          ACTUAL_COMMIT="$(git rev-parse HEAD)"
+          echo "expected_commit=${EXPECTED_COMMIT}"
+          echo "actual_commit=${ACTUAL_COMMIT}"
+          if [ "${ACTUAL_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Checked-out commit (${ACTUAL_COMMIT}) does not match expected commit (${EXPECTED_COMMIT})." >&2
+            exit 1
+          fi
+
+      - name: 'Acquire image (prefer exact Run #5 image, fallback to rebuild aa4b04e)'
+        env:
+          RUN5_IMAGE_REF: ${{ inputs.run5_image_ref }}
+        run: |
+          set -euo pipefail
+          ACQ_LOG="${OUT_DIR}/00-image-acquisition.txt"
+          {
+            echo "expected_commit=${EXPECTED_COMMIT}"
+            echo "actual_checkout=$(git rev-parse HEAD)"
+            echo "expected_run5_image_id=${EXPECTED_RUN5_IMAGE_ID}"
+          } > "${ACQ_LOG}"
+
+          if [ -n "${RUN5_IMAGE_REF}" ]; then
+            echo "Attempting to pull Run #5 image ref: ${RUN5_IMAGE_REF}" | tee -a "${ACQ_LOG}"
+            if docker pull "${RUN5_IMAGE_REF}" >> "${ACQ_LOG}" 2>&1; then
+              docker tag "${RUN5_IMAGE_REF}" "${IMAGE_TAG}"
+              echo "image_source=pulled_run5_ref" >> "${ACQ_LOG}"
+              exit 0
+            fi
+            echo "WARNING: Pull failed; falling back to clean rebuild of ${EXPECTED_COMMIT}" | tee -a "${ACQ_LOG}"
+          else
+            echo "No run5_image_ref supplied (Run #5 image was built locally only and not pushed)." | tee -a "${ACQ_LOG}"
+          fi
+
+          docker build \
+            --no-cache \
+            --file backend/Dockerfile \
+            --tag "${IMAGE_TAG}" \
+            backend
+          echo "image_source=rebuilt_from_${EXPECTED_COMMIT}" >> "${ACQ_LOG}"
+
+      - name: 'Verify image digest and baseline metadata against Run #5'
+        env:
+          FAIL_ON_MISMATCH: ${{ inputs.fail_on_digest_mismatch }}
+        run: |
+          set -euo pipefail
+          CHECK_LOG="${OUT_DIR}/01-image-digest-check.txt"
+          ACTUAL_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "${IMAGE_TAG}")"
+          {
+            echo "expected_run5_image_id=${EXPECTED_RUN5_IMAGE_ID}"
+            echo "actual_image_id=${ACTUAL_IMAGE_ID}"
+            echo "repo_tags=$(docker image inspect --format '{{json .RepoTags}}' "${IMAGE_TAG}")"
+            echo "repo_digests=$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE_TAG}")"
+            echo "architecture=$(docker image inspect --format '{{.Architecture}}' "${IMAGE_TAG}")"
+            echo "os=$(docker image inspect --format '{{.Os}}' "${IMAGE_TAG}")"
+            echo "created=$(docker image inspect --format '{{.Created}}' "${IMAGE_TAG}")"
+            echo "size_bytes=$(docker image inspect --format '{{.Size}}' "${IMAGE_TAG}")"
+            echo "user=$(docker image inspect --format '{{.Config.User}}' "${IMAGE_TAG}")"
+            echo "root_fs_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "${IMAGE_TAG}")"
+            if [ "${ACTUAL_IMAGE_ID}" = "${EXPECTED_RUN5_IMAGE_ID}" ]; then
+              echo "digest_match=true"
+            else
+              echo "digest_match=false"
+              echo "NOTE: Rebuilt images typically produce a new ImageID due to build timestamps or upstream python:3.14-slim/mirror updates. Compare 02-os-and-pkg-inventory.txt against Run #5 Trivy JSON."
+            fi
+          } > "${CHECK_LOG}"
+          cat "${CHECK_LOG}"
+          if [ "${FAIL_ON_MISMATCH}" = "true" ] && [ "${ACTUAL_IMAGE_ID}" != "${EXPECTED_RUN5_IMAGE_ID}" ]; then
+            echo "ERROR: ImageID does not match Run #5 ImageID and fail_on_digest_mismatch=true." >&2
+            exit 1
+          fi
+
+      - name: Collect read-only OS/package inventory and /etc/resolv.conf
+        run: |
+          set -u
+          docker run -i --rm \
+            --read-only \
+            --network=none \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --entrypoint sh \
+            "${IMAGE_TAG}" <<'SH' > "${OUT_DIR}/02-os-and-pkg-inventory.txt" 2>&1
+          echo "=== HOSTNAME & USER ==="
+          id
+          uname -a
+          echo "=== /etc/os-release ==="
+          cat /etc/os-release
+          echo "=== PYTHON_VERSION ==="
+          python --version
+          echo "=== /etc/resolv.conf (CI runtime only; not production hosting) ==="
+          cat /etc/resolv.conf
+          echo "=== DEBIAN PACKAGE VERSIONS ==="
+          dpkg-query -W -f='${Package}\t${Version}\t${Source}\n' | sort
+          echo "=== PYTHON PACKAGES (importlib.metadata) ==="
+          python - <<'PY'
+          import importlib.metadata as m
+
+          items = sorted(f"{d.metadata['Name']}=={d.version}" for d in m.distributions())
+          print(f"TOTAL_PYTHON_DISTRIBUTIONS={len(items)}")
+          for item in items:
+              print(item)
+          PY
+          SH
+          echo "02-os-and-pkg-inventory exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+
+      - name: Collect read-only Linux .so inventory
+        run: |
+          set -u
+          docker run -i --rm \
+            --read-only \
+            --network=none \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --entrypoint sh \
+            "${IMAGE_TAG}" <<'SH' > "${OUT_DIR}/03-so-inventory.txt" 2>&1
+          echo "=== TARGET SITE-PACKAGES .so INVENTORY (including *.libs/ bundled libs) ==="
+          find /usr/local/lib/python3.14/site-packages \
+            \( -path "*/onnxruntime*" -o -path "*/cv2*" -o -path "*/opencv_python_headless*" \
+               -o -path "*/numpy*" -o -path "*/shapely*" -o -path "*/pyclipper*" \
+               -o -path "*/psycopg_binary*" -o -path "*/psycopg_binary.libs*" \
+               -o -path "*/pillow.libs*" \) \
+            -type f -name "*.so*" | sort
+
+          echo "=== ALL SITE-PACKAGES .so INVENTORY ==="
+          find /usr/local/lib/python3.14/site-packages -type f -name "*.so*" | sort
+
+          echo "=== CPYTHON LIB-DYNLOAD INVENTORY ==="
+          find /usr/local/lib/python3.14/lib-dynload -type f -name "*.so*" | sort
+          SH
+          echo "03-so-inventory exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+
+      - name: Collect fault-tolerant /proc/self/maps after native dependency imports
+        run: |
+          set -u
+          docker run -i --rm \
+            --read-only \
+            --network=none \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --entrypoint sh \
+            "${IMAGE_TAG}" <<'SH' > "${OUT_DIR}/04-proc-self-maps.txt" 2>&1
+          python - <<'PY'
+          import importlib
+          import traceback
+
+          def mapped_so():
+              paths = set()
+              with open("/proc/self/maps", "r", encoding="utf-8") as fh:
+                  for line in fh:
+                      parts = line.strip().split(maxsplit=5)
+                      if len(parts) == 6 and ".so" in parts[5]:
+                          paths.add(parts[5])
+              return paths
+
+          # Note: psycopg MUST be imported before psycopg_binary.
+          # sqlite3 is intentionally NOT imported so baseline/app loading stays unpolluted.
+          targets = [
+              "onnxruntime",
+              "cv2",
+              "numpy",
+              "shapely",
+              "pyclipper",
+              "psycopg",
+              "psycopg_binary",
+              "PIL.Image",
+              "rapidocr",
+          ]
+
+          baseline = mapped_so()
+          print("=== BASELINE MAPPED .so COUNT (Python stdlib before target imports) ===")
+          print(len(baseline))
+          for p in sorted(baseline):
+              print("  ", p)
+
+          print("\n=== PER-MODULE IMPORT RESULTS & NEWLY MAPPED .so ===")
+          prev = set(baseline)
+          failures = []
+          for mod_name in targets:
+              try:
+                  mod = importlib.import_module(mod_name)
+                  loc = getattr(mod, "__file__", "<namespace>")
+                  extra = ""
+                  if mod_name == "psycopg":
+                      pq = getattr(mod, "pq", None)
+                      extra = f" pq_impl={getattr(pq, '__impl__', 'unknown')}"
+                  print(f"OK   {mod_name} -> {loc}{extra}")
+              except BaseException as exc:
+                  failures.append((mod_name, f"{type(exc).__name__}: {exc}"))
+                  print(f"FAIL {mod_name} -> {type(exc).__name__}: {exc}")
+                  traceback.print_exc()
+
+              curr = mapped_so()
+              added = sorted(curr - prev)
+              if added:
+                  print(f"  newly_mapped ({len(added)}):")
+                  for p in added:
+                      print(f"    + {p}")
+              else:
+                  print("  newly_mapped (0)")
+              prev = curr
+
+          all_loaded = sorted(mapped_so())
+          print(f"\n=== ALL LOADED .so AFTER IMPORTS ({len(all_loaded)}) ===")
+          for p in all_loaded:
+              print(p)
+
+          print("\n=== TARGET LIBRARY CHECK IN /proc/self/maps ===")
+          needles = (
+              "libstdc++", "libgcc_s", "libgomp", "libatomic",
+              "libglib", "libgio", "libgobject", "libgthread",
+              "libsqlite3", "libacl", "libmount",
+              "libssl", "libcrypto", "libc.so",
+          )
+          for needle in needles:
+              hits = [p for p in all_loaded if needle in p]
+              print(f"{needle}: {hits}")
+
+          print(f"\nIMPORT_FAILURES={len(failures)}")
+          for name, err in failures:
+              print(f"  FAILED_MODULE: {name} | {err}")
+
+          print("\nNOTE: RapidOCR engine instance was not instantiated (lazy init).")
+          PY
+          SH
+          echo "04-proc-self-maps exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+
+      - name: Collect read-only ldd output on target .so files and key CPython modules
+        run: |
+          set -u
+          docker run -i --rm \
+            --read-only \
+            --network=none \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --entrypoint sh \
+            "${IMAGE_TAG}" <<'SH' > "${OUT_DIR}/05-ldd-output.txt" 2>&1
+          echo "=== ldd ON TARGET WHEEL .so FILES (including *.libs/) ==="
+          for f in $(find /usr/local/lib/python3.14/site-packages \
+            \( -path "*/onnxruntime*" -o -path "*/cv2*" -o -path "*/opencv_python_headless*" \
+               -o -path "*/numpy*" -o -path "*/shapely*" -o -path "*/pyclipper*" \
+               -o -path "*/psycopg_binary*" -o -path "*/pillow.libs*" \) \
+            -type f -name "*.so*" | sort); do
+            echo "--- ldd ${f} ---"
+            ldd "${f}" 2>&1 || true
+          done
+          echo "=== ldd ON CPYTHON _sqlite3 / _ssl / _hashlib ==="
+          for f in $(find /usr/local/lib/python3.14/lib-dynload \
+            \( -name "_sqlite3*.so" -o -name "_ssl*.so" -o -name "_hashlib*.so" \) | sort); do
+            echo "--- ldd ${f} ---"
+            ldd "${f}" 2>&1 || true
+          done
+          SH
+          echo "05-ldd-output exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+
+      - name: Export image rootfs to runner host and run host readelf -d and nm -D (no installs in image)
+        run: |
+          set -euo pipefail
+          command -v readelf >/dev/null 2>&1 || { echo "ERROR: host readelf missing" >&2; exit 1; }
+          command -v nm >/dev/null 2>&1 || { echo "ERROR: host nm missing" >&2; exit 1; }
+
+          CID="$(docker create "${IMAGE_TAG}")"
+          trap 'docker rm -f "${CID}" >/dev/null 2>&1 || true' EXIT
+          docker export "${CID}" | tar -x -C "${ROOTFS_DIR}"
+
+          {
+            echo "=== HOST BINUTILS VERSIONS ==="
+            readelf --version | head -n 1
+            nm --version | head -n 1
+            echo ""
+            for f in $(find "${ROOTFS_DIR}/usr/local/lib/python3.14/site-packages" \
+              \( -path "*/onnxruntime*" -o -path "*/cv2*" -o -path "*/opencv_python_headless*" \
+                 -o -path "*/numpy*" -o -path "*/shapely*" -o -path "*/pyclipper*" \
+                 -o -path "*/psycopg_binary*" -o -path "*/pillow.libs*" \) \
+              -type f -name "*.so*" | sort); do
+              rel="${f#${ROOTFS_DIR}}"
+              echo "--- readelf -d ${rel} ---"
+              readelf -d "${f}" 2>&1 | grep -E '\(NEEDED\)|\(RPATH\)|\(RUNPATH\)|\(SONAME\)' || true
+            done
+          } > "${OUT_DIR}/06-readelf-dynamic.txt" 2>&1
+
+          {
+            echo "=== TARGETED nm -D --undefined-only ON WHEEL .so FILES ==="
+            PATTERN='g_dbus|g_file_replace|g_mkstemp|g_file_open_tmp|g_file_set_contents|sqlite3_|acl_get_file|acl_set_file|acl_extended_file|acl_delete_def_file|acl_get_fd|acl_set_fd|__res_noaaaa|wcrtomb|wcsrtombs|regcomp|regexec|catopen|_ZnwmSt11align_val_t|_ZnamSt11align_val_t|bitset|erase_if|streambuf|parallel|std.*vector'
+            for f in $(find "${ROOTFS_DIR}/usr/local/lib/python3.14/site-packages" \
+              \( -path "*/onnxruntime*" -o -path "*/cv2*" -o -path "*/opencv_python_headless*" \
+                 -o -path "*/numpy*" -o -path "*/shapely*" -o -path "*/pyclipper*" \
+                 -o -path "*/psycopg_binary*" -o -path "*/pillow.libs*" \) \
+              -type f -name "*.so*" | sort); do
+              hits="$(nm -D --undefined-only "${f}" 2>/dev/null | grep -E "${PATTERN}" || true)"
+              if [ -n "${hits}" ]; then
+                rel="${f#${ROOTFS_DIR}}"
+                echo "--- ${rel} ---"
+                echo "${hits}"
+              fi
+            done
+            echo "=== CHECK SYSTEM libglib2.0 / libgio / libstdc++ / libsqlite3 / libacl FILES ==="
+            find "${ROOTFS_DIR}/usr/lib" "${ROOTFS_DIR}/lib" -maxdepth 4 \
+              \( -name "libstdc++*" -o -name "libgomp*" -o -name "libatomic*" \
+                 -o -name "libglib-2.0*" -o -name "libgio-2.0*" -o -name "libgobject-2.0*" \
+                 -o -name "libsqlite3*" -o -name "libacl*" -o -name "libmount*" \) 2>/dev/null | sort
+          } > "${OUT_DIR}/07-nm-symbols.txt" 2>&1
+
+          {
+            cd "${OUT_DIR}"
+            sha256sum *.txt > SHA256SUMS.txt
+          }
+
+      - name: Upload native-library inspection evidence artifact
+        if: always() && hashFiles('native-audit/evidence/*') != ''
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874 # v4.4.0
+        with:
+          name: cybershield-native-lib-audit-${{ github.run_id }}
+          path: ${{ env.OUT_DIR }}/
+          retention-days: 30
+          if-no-files-found: warn
