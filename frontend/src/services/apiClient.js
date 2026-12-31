@@ -1,4 +1,9 @@
 import { DEFAULT_API_BASE_URL, REQUEST_TIMEOUTS_MS } from './apiConstants.js';
+import {
+  clearAuthSession,
+  getValidAccessToken,
+  refreshSession,
+} from './authService.js';
 
 /**
  * Resolve and normalize the backend API base URL from Vite env.
@@ -68,7 +73,7 @@ function createTimeoutController(timeoutMs, externalSignal) {
   const controller = new AbortController();
   let timedOut = false;
 
-  const timerId = window.setTimeout(() => {
+  const timerId = globalThis.setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
@@ -79,7 +84,7 @@ function createTimeoutController(timeoutMs, externalSignal) {
 
   if (externalSignal) {
     if (externalSignal.aborted) {
-      window.clearTimeout(timerId);
+      globalThis.clearTimeout(timerId);
       controller.abort();
     } else {
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
@@ -87,7 +92,7 @@ function createTimeoutController(timeoutMs, externalSignal) {
   }
 
   const cleanup = () => {
-    window.clearTimeout(timerId);
+    globalThis.clearTimeout(timerId);
     if (externalSignal) {
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
@@ -98,6 +103,25 @@ function createTimeoutController(timeoutMs, externalSignal) {
     didTimeout: () => timedOut,
     cleanup,
   };
+}
+
+function toApiError(error) {
+  if (error instanceof ApiError) {
+    return error;
+  }
+
+  const status = typeof error?.status === 'number' ? error.status : null;
+  const code =
+    typeof error?.code === 'string' && error.code
+      ? error.code
+      : status !== null
+        ? 'http'
+        : 'network';
+
+  return new ApiError(
+    error?.message || 'Unable to authenticate with the CyberShield AI backend.',
+    { status, code }
+  );
 }
 
 /**
@@ -112,7 +136,9 @@ export async function apiRequest(
     timeoutMs = REQUEST_TIMEOUTS_MS.health,
     signal = undefined,
     headers = {},
-  } = {}
+    requiresAuth = false,
+  } = {},
+  _hasRetried = false
 ) {
   const baseUrl = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -123,6 +149,23 @@ export async function apiRequest(
     Accept: 'application/json',
     ...headers,
   };
+
+  let accessToken = null;
+  if (requiresAuth) {
+    if (signal?.aborted) {
+      throw new ApiError('Request was cancelled.', { code: 'aborted' });
+    }
+
+    try {
+      accessToken = await getValidAccessToken();
+    } catch (error) {
+      throw toApiError(error);
+    }
+
+    requestHeaders.Authorization = `Bearer ${accessToken}`;
+  } else {
+    delete requestHeaders.Authorization;
+  }
 
   let requestBody = undefined;
   if (body !== undefined) {
@@ -157,6 +200,26 @@ export async function apiRequest(
     }
 
     if (!response.ok) {
+      if (requiresAuth && response.status === 401) {
+        if (!_hasRetried) {
+          timeoutCtrl.cleanup();
+
+          try {
+            await refreshSession({ failedAccessToken: accessToken });
+          } catch (refreshError) {
+            throw toApiError(refreshError);
+          }
+
+          return apiRequest(
+            path,
+            { method, body, timeoutMs, signal, headers, requiresAuth },
+            true
+          );
+        }
+
+        clearAuthSession();
+      }
+
       const errorMessage = parseErrorDetail(
         typeof parsedBody === 'object' ? parsedBody : null,
         response.status

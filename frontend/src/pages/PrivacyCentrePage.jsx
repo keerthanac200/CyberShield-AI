@@ -85,7 +85,7 @@ export default function PrivacyCentrePage() {
         description="Clear information about what CyberShield AI processes, what gets stored, how third-party AI analysis works, and how to manage your saved reports."
         badges={[
           { label: 'Plain-Language Disclosure', tone: 'blue' },
-          { label: 'Browser-Scoped Reports', tone: 'slate' },
+          { label: 'Session-Scoped Reports', tone: 'slate' },
         ]}
         actions={
           <Link
@@ -242,7 +242,7 @@ export default function PrivacyCentrePage() {
         </section>
       </SectionCard>
 
-      {/* 6 & 7. Storage and Client Identifier */}
+      {/* 6 & 7. Storage and Session Authentication */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* 6. Saved Reports and Storage */}
         <SectionCard className="!rounded-xl !border-[#E6E5DF] !bg-white p-5 sm:p-6">
@@ -257,7 +257,8 @@ export default function PrivacyCentrePage() {
             <BulletList
               items={[
                 'PostgreSQL stores redacted report summaries, risk scores, risk levels, timestamps, language, and relevant anonymous screenshot metadata.',
-                'Reports are associated with a browser-scoped anonymous client identifier.',
+                'Saved reports are associated with a server-issued installation identity and are accessible through an authenticated session.',
+                'Message, screenshot, and URL analysis can still be used without authentication. Reports are saved automatically when a valid session is available.',
               ]}
             />
 
@@ -268,56 +269,30 @@ export default function PrivacyCentrePage() {
                 <code className="rounded border border-[#E6E5DF] bg-white px-1.5 py-0.5 font-mono text-[12px] text-[#315E91]">
                   REPORT_RETENTION_DAYS
                 </code>{' '}
-                (disabled by default when set to 0). Contact the project team or delete your
-                reports manually below.
+                (disabled by default when set to 0). You can also delete your reports manually below.
               </p>
             </div>
           </section>
         </SectionCard>
 
-        {/* 7. Browser Client Identifier */}
+        {/* 7. Session Authentication */}
         <SectionCard className="!rounded-xl !border-[#E6E5DF] !bg-white p-5 sm:p-6">
-          <section aria-labelledby="client-id-heading">
+          <section aria-labelledby="session-auth-heading">
             <CardHeader
-              id="client-id-heading"
+              id="session-auth-heading"
               icon={Fingerprint}
-              title="Browser Client Identifier"
-              subtitle="How reports are separated between browsers without an account."
+              title="Session Authentication"
+              subtitle="How CyberShield AI protects access to saved reports."
             />
 
             <BulletList
               items={[
-                {
-                  key: 'uuid',
-                  content: (
-                    <>
-                      Your browser stores a random anonymous UUID in{' '}
-                      <code className="rounded border border-[#E6E5DF] bg-[#F8F7F3] px-1.5 py-0.5 font-mono text-[12px] text-[#202938]">
-                        localStorage
-                      </code>{' '}
-                      under the key{' '}
-                      <code className="rounded border border-[#E6E5DF] bg-[#F8F7F3] px-1.5 py-0.5 font-mono text-[12px] text-[#315E91]">
-                        cybershield_client_id
-                      </code>
-                      .
-                    </>
-                  ),
-                },
-                {
-                  key: 'header',
-                  content: (
-                    <>
-                      It is sent with report requests using the{' '}
-                      <code className="rounded border border-[#E6E5DF] bg-[#F8F7F3] px-1.5 py-0.5 font-mono text-[12px] text-[#315E91]">
-                        X-Client-Id
-                      </code>{' '}
-                      HTTP header.
-                    </>
-                  ),
-                },
-                'It is used only to separate saved reports between browsers.',
-                'It is not an authenticated login or a user account.',
-                'Anyone who obtains this browser UUID could read or delete the reports associated with it.',
+                'The backend creates a session and issues an access token and a refresh token.',
+                'The access token is sent in the Authorization Bearer header when accessing saved reports.',
+                'Both tokens are kept in application memory and are not stored in localStorage, sessionStorage, cookies, or URLs.',
+                'Access tokens are short-lived and can be refreshed while the application session remains active.',
+                'Reloading the page clears the in-memory tokens. A new session is created when an authenticated report operation is requested.',
+                'The installation ID is generated by the backend and is not used as an authentication credential.',
               ]}
             />
           </section>
@@ -333,13 +308,13 @@ export default function PrivacyCentrePage() {
                 id="privacy-controls-heading"
                 icon={Trash2}
                 title="User Privacy Controls"
-                subtitle="Review and remove saved reports tied to this browser."
+                subtitle="Review and remove saved reports accessible to your current session."
               />
 
               <BulletList
                 items={[
                   'Individual deletion: Open the Reports page to inspect saved entries and permanently delete any single report.',
-                  'Bulk deletion: Use "Delete All My Reports" on the Reports page to permanently remove every saved report associated with this browser.',
+                  'Bulk deletion: Use "Delete All My Reports" on the Reports page to permanently remove every saved report accessible to your current session.',
                 ]}
               />
             </div>

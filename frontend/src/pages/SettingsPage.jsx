@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Database,
   Info,
+  LogOut,
   RefreshCw,
   RotateCcw,
   Save,
@@ -18,6 +19,7 @@ import PageHeaderBanner from '../components/PageHeaderBanner.jsx';
 import DemoBadge from '../components/DemoBadge.jsx';
 import { useBackendHealth } from '../hooks/useBackendHealth.js';
 import { useLocalSettings } from '../hooks/useLocalSettings.js';
+import { hasActiveSession, logout } from '../services/authService.js';
 import { DEFAULT_SETTINGS } from '../data/pagesData.js';
 
 const SECTIONS = [
@@ -66,6 +68,29 @@ export default function SettingsPage() {
   const prevSavedRef = useRef(savedSettings);
   const [validationError, setValidationError] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
+  const [sessionActive, setSessionActive] = useState(() => hasActiveSession());
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutMessage, setLogoutMessage] = useState('');
+
+  useEffect(() => {
+    if (activeSection === 'data') {
+      setSessionActive(hasActiveSession());
+    }
+  }, [activeSection]);
+
+  async function handleLogout() {
+    setIsLoggingOut(true);
+    setLogoutMessage('');
+    try {
+      await logout();
+      setLogoutMessage('Session ended and in-memory tokens cleared.');
+    } catch {
+      setLogoutMessage('In-memory session tokens were cleared locally. Server logout could not be confirmed.');
+    } finally {
+      setSessionActive(hasActiveSession());
+      setIsLoggingOut(false);
+    }
+  }
 
   useEffect(() => {
     const prevSaved = prevSavedRef.current;
@@ -451,6 +476,35 @@ export default function SettingsPage() {
                           aria-hidden="true"
                         />
                         <span>Check now</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-3 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-[11px] font-semibold tracking-[0.05em] text-[#64748B] uppercase">
+                          Report Session
+                        </p>
+                        <p className="text-sm font-semibold text-[#1E2430]">
+                          {sessionActive ? 'Active in-memory session' : 'No active session'}
+                        </p>
+                        <p className="text-xs leading-relaxed text-[#475569]">
+                          Sessions are created lazily when accessing saved reports. Logging out revokes the current refresh token and clears in-memory credentials.
+                        </p>
+                        {logoutMessage && (
+                          <p role="status" className="text-xs font-medium text-[#246348]">
+                            {logoutMessage}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        disabled={isLoggingOut || !sessionActive}
+                        className="cs-btn-secondary h-8.5 w-fit shrink-0 px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isLoggingOut ? 'Ending session...' : 'Log out session'}</span>
                       </button>
                     </div>
 

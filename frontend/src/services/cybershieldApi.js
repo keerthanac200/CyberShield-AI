@@ -1,5 +1,4 @@
 import { apiRequest, ApiError } from './apiClient.js';
-import { getClientId } from './clientId.js';
 
 import {
   EMERGENCY_CATEGORIES,
@@ -10,10 +9,6 @@ import {
 const VALID_EMERGENCY_CATEGORY_SET = new Set(
   EMERGENCY_CATEGORIES.map((item) => item.value)
 );
-
-const CLIENT_HEADERS = () => ({
-  'X-Client-Id': getClientId(),
-});
 
 /**
  * GET /health
@@ -63,7 +58,6 @@ export function analyzeMessage(
   return apiRequest('/api/v1/analyze/message', {
     method: 'POST',
     body,
-    headers: CLIENT_HEADERS(),
     timeoutMs: REQUEST_TIMEOUTS_MS.message,
     signal,
   });
@@ -128,7 +122,6 @@ export function analyzeScreenshot(file, { signal } = {}) {
   return apiRequest('/api/v1/analyze/screenshot', {
     method: 'POST',
     body: formData,
-    headers: CLIENT_HEADERS(),
     timeoutMs: REQUEST_TIMEOUTS_MS.screenshot,
     signal,
   });
@@ -173,7 +166,6 @@ export function analyzeUrl(
       url: trimmed,
       include_ai: Boolean(includeAi),
     },
-    headers: CLIENT_HEADERS(),
     timeoutMs: REQUEST_TIMEOUTS_MS.url,
     signal,
   });
@@ -199,7 +191,7 @@ export function getReports({
 
   return apiRequest(`/api/v1/reports?${params.toString()}`, {
     method: 'GET',
-    headers: CLIENT_HEADERS(),
+    requiresAuth: true,
     timeoutMs: REQUEST_TIMEOUTS_MS.reports,
     signal,
   });
@@ -219,7 +211,7 @@ export function getReportSummary({ analysisType, signal } = {}) {
     `/api/v1/reports/summary${query ? `?${query}` : ''}`,
     {
       method: 'GET',
-      headers: CLIENT_HEADERS(),
+      requiresAuth: true,
       timeoutMs: REQUEST_TIMEOUTS_MS.reports,
       signal,
     }
@@ -243,7 +235,7 @@ export function getReportDetail(reportId, { signal } = {}) {
     `/api/v1/reports/${encodeURIComponent(reportId)}`,
     {
       method: 'GET',
-      headers: CLIENT_HEADERS(),
+      requiresAuth: true,
       timeoutMs: REQUEST_TIMEOUTS_MS.reportDetail,
       signal,
     }
@@ -267,7 +259,7 @@ export function deleteReport(reportId, { signal } = {}) {
     `/api/v1/reports/${encodeURIComponent(reportId)}`,
     {
       method: 'DELETE',
-      headers: CLIENT_HEADERS(),
+      requiresAuth: true,
       timeoutMs: REQUEST_TIMEOUTS_MS.reports,
       signal,
     }
@@ -276,12 +268,12 @@ export function deleteReport(reportId, { signal } = {}) {
 
 /**
  * DELETE /api/v1/reports
- * Delete all saved reports for the current browser.
+ * Delete all saved reports for the current session.
  */
 export function deleteAllReports({ signal } = {}) {
   return apiRequest('/api/v1/reports', {
     method: 'DELETE',
-    headers: CLIENT_HEADERS(),
+    requiresAuth: true,
     timeoutMs: REQUEST_TIMEOUTS_MS.reports,
     signal,
   });
