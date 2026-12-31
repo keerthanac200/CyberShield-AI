@@ -125,9 +125,16 @@ export default function MessageAnalyzerPanel({
             if (error) setError(null);
           }}
           placeholder="Example: Urgent! Your bank account will be blocked today. Click here to verify KYC immediately..."
+          aria-describedby={!isLoading && trimmedLength === 0 ? 'scam-message-hint' : undefined}
           className="cs-input w-full flex-1 resize-y px-3.5 py-2.5 text-[13.5px] leading-relaxed"
           disabled={isLoading}
         />
+
+        {!isLoading && trimmedLength === 0 && (
+          <p id="scam-message-hint" className="text-xs text-[#64748B]">
+            Enter a message above to enable analysis.
+          </p>
+        )}
 
         <div className="flex items-start gap-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-3 py-2 text-[11.5px] leading-relaxed text-[#475569]">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
@@ -146,6 +153,7 @@ export default function MessageAnalyzerPanel({
           <button
             type="submit"
             disabled={isLoading || trimmedLength === 0 || overLimit}
+            aria-describedby={!isLoading && trimmedLength === 0 ? 'scam-message-hint' : undefined}
             className="cs-btn-primary h-9 px-4 text-[13px]"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />

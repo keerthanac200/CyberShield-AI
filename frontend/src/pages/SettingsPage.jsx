@@ -226,12 +226,13 @@ export default function SettingsPage() {
                         htmlFor="email-placeholder"
                         className="block text-[12.5px] font-medium text-[#1E2430]"
                       >
-                        Email <span className="font-normal text-[#64748B]">(placeholder)</span>
+                        Email <span className="font-normal text-[#64748B]">(optional)</span>
                       </label>
                       <input
                         id="email-placeholder"
                         type="email"
                         value={draft.email}
+                        placeholder="Optional — not sent to backend"
                         onChange={(event) => updateField('email', event.target.value)}
                         className="cs-input h-9 w-full px-3 text-[13.5px]"
                       />
@@ -461,7 +462,7 @@ export default function SettingsPage() {
                         Live Backend APIs Connected
                       </p>
                       <p className="text-xs leading-relaxed text-[#475569]">
-                        Dashboard status, recent reports, Message Analysis, Screenshot OCR, Reports management, Emergency Guidance, and Incident Recovery all connect directly to the live backend. Only the optional Threat Detection preview route contains static sample entries.
+                        Dashboard status, recent reports, Message Analysis, Screenshot OCR, URL Analysis, Reports management, Emergency Guidance, and Incident Recovery connect directly to the live backend. Threat Detection displays an empty state until live detection records are available.
                       </p>
                     </div>
                   </div>

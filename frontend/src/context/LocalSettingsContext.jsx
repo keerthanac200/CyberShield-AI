@@ -3,6 +3,12 @@ import { DEFAULT_SETTINGS } from '../data/pagesData.js';
 
 export const SETTINGS_STORAGE_KEY = 'cybershield_stage32_local_settings';
 
+const LEGACY_DEMO_DEFAULTS = {
+  displayName: 'Alex',
+  roleLabel: 'Demo Analyst',
+  email: 'alex.analyst@demo.local',
+};
+
 export function normalizeSettings(rawSettings) {
   const source =
     rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)
@@ -10,20 +16,26 @@ export function normalizeSettings(rawSettings) {
       : {};
   const merged = { ...DEFAULT_SETTINGS, ...source };
 
-  const displayName =
+  const rawDisplayName =
     typeof merged.displayName === 'string' && merged.displayName.trim()
       ? merged.displayName.trim()
       : DEFAULT_SETTINGS.displayName;
-
-  const roleLabel =
+  const rawRoleLabel =
     typeof merged.roleLabel === 'string' && merged.roleLabel.trim()
       ? merged.roleLabel.trim()
       : DEFAULT_SETTINGS.roleLabel;
+  const rawEmail = typeof merged.email === 'string' ? merged.email.trim() : '';
+
+  const isLegacyDemoProfile =
+    rawDisplayName === LEGACY_DEMO_DEFAULTS.displayName &&
+    rawRoleLabel === LEGACY_DEMO_DEFAULTS.roleLabel &&
+    rawEmail === LEGACY_DEMO_DEFAULTS.email;
 
   return {
     ...merged,
-    displayName,
-    roleLabel,
+    displayName: isLegacyDemoProfile ? DEFAULT_SETTINGS.displayName : rawDisplayName,
+    roleLabel: isLegacyDemoProfile ? DEFAULT_SETTINGS.roleLabel : rawRoleLabel,
+    email: isLegacyDemoProfile ? DEFAULT_SETTINGS.email : rawEmail,
   };
 }
 

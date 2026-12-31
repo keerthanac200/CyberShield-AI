@@ -178,9 +178,9 @@ export const SECURITY_REPORTS = [
 ];
 
 export const DEFAULT_SETTINGS = {
-  displayName: 'Alex',
-  roleLabel: 'Demo Analyst',
-  email: 'alex.analyst@demo.local',
+  displayName: 'CyberShield User',
+  roleLabel: 'Local Browser Profile',
+  email: '',
   timezone: 'UTC',
   notifyCritical: true,
   notifyDigest: true,

@@ -116,26 +116,29 @@ function formatDate(value) {
   }).format(date);
 }
 
-function computeAverageScore(items) {
-  const numericScores = items
-    .map((item) => item.risk_score)
-    .filter((score) => typeof score === 'number' && !Number.isNaN(score));
-  if (numericScores.length === 0) return null;
-  const total = numericScores.reduce((sum, score) => sum + score, 0);
-  return Math.round(total / numericScores.length);
+function normalizeAverageScore(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(value);
 }
 
-function computeRiskCounts(items) {
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 };
-  for (const item of items) {
-    const key = String(item.risk_level || '').toLowerCase();
-    if (key === 'critical' || key === 'high' || key === 'medium' || key === 'low') {
-      counts[key] += 1;
-    } else {
-      counts.unknown += 1;
-    }
-  }
-  return counts;
+function readMapCount(map, key) {
+  if (!map || typeof map !== 'object') return 0;
+  const direct = map[key];
+  if (typeof direct === 'number' && !Number.isNaN(direct)) return direct;
+  const match = Object.keys(map).find((k) => k.toLowerCase() === key.toLowerCase());
+  const val = match ? map[match] : 0;
+  return typeof val === 'number' && !Number.isNaN(val) ? val : 0;
+}
+
+function readRiskCounts(summaryObj) {
+  const byRisk = summaryObj?.by_risk_level;
+  return {
+    critical: readMapCount(byRisk, 'critical'),
+    high: readMapCount(byRisk, 'high'),
+    medium: readMapCount(byRisk, 'medium'),
+    low: readMapCount(byRisk, 'low'),
+    unclassified: readMapCount(byRisk, 'unclassified'),
+  };
 }
 
 export default function SecurityAnalysisPage() {
@@ -144,9 +147,11 @@ export default function SecurityAnalysisPage() {
   const [prefilledMessage, setPrefilledMessage] = useState('');
 
   const [reports, setReports] = useState([]);
-  const [totalReports, setTotalReports] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [typeSummaries, setTypeSummaries] = useState({});
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState('');
+  const [recentReportsError, setRecentReportsError] = useState(false);
   const abortRef = useRef(null);
 
   const rawTab = searchParams.get('tab');
@@ -170,40 +175,69 @@ export default function SecurityAnalysisPage() {
 
     setReportsLoading(true);
     setReportsError('');
+    setRecentReportsError(false);
 
     try {
-      const [listResult, summaryResult] = await Promise.allSettled([
+      const [
+        listResult,
+        summaryResult,
+        messageSummaryResult,
+        screenshotSummaryResult,
+        urlSummaryResult,
+      ] = await Promise.allSettled([
         getReports({ page: 1, pageSize: 50, signal: controller.signal }),
         getReportSummary({ signal: controller.signal }),
+        getReportSummary({ analysisType: 'message', signal: controller.signal }),
+        getReportSummary({ analysisType: 'screenshot', signal: controller.signal }),
+        getReportSummary({ analysisType: 'url', signal: controller.signal }),
       ]);
 
       if (controller.signal.aborted) return;
 
-      if (listResult.status === 'fulfilled') {
+      const listOk = listResult.status === 'fulfilled';
+      const summaryOk = summaryResult.status === 'fulfilled';
+
+      if (listOk) {
         const res = listResult.value;
         const items = Array.isArray(res) ? res : res?.items ?? res?.reports ?? [];
         setReports(items);
-
-        if (
-          summaryResult.status === 'fulfilled' &&
-          summaryResult.value?.total_reports !== undefined
-        ) {
-          setTotalReports(summaryResult.value.total_reports);
-        } else {
-          setTotalReports(res?.total ?? items.length);
-        }
-      } else if (listResult.reason?.code !== 'aborted') {
+        setRecentReportsError(false);
+      } else {
         setReports([]);
-        setTotalReports(null);
-        setReportsError(
-          listResult.reason?.message ||
-            'Unable to fetch saved analysis reports from the backend right now.'
-        );
+        if (listResult.reason?.code !== 'aborted') {
+          setRecentReportsError(true);
+        }
+      }
+
+      if (summaryOk) {
+        setSummary(summaryResult.value || null);
+      } else {
+        setSummary(null);
+      }
+
+      setTypeSummaries({
+        message: messageSummaryResult.status === 'fulfilled' ? messageSummaryResult.value : null,
+        screenshot:
+          screenshotSummaryResult.status === 'fulfilled' ? screenshotSummaryResult.value : null,
+        url: urlSummaryResult.status === 'fulfilled' ? urlSummaryResult.value : null,
+      });
+
+      if (!listOk && !summaryOk) {
+        const failure =
+          summaryResult.reason?.code !== 'aborted' ? summaryResult.reason : listResult.reason;
+        if (failure?.code !== 'aborted') {
+          setReportsError(
+            failure?.message ||
+              'Unable to fetch saved analysis summary from the backend right now.'
+          );
+        }
       }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setReports([]);
-      setTotalReports(null);
+      setSummary(null);
+      setTypeSummaries({});
+      setRecentReportsError(true);
       setReportsError(err?.message || 'Unable to load analysis overview.');
     } finally {
       if (abortRef.current === controller) {
@@ -229,6 +263,8 @@ export default function SecurityAnalysisPage() {
       return Number.isNaN(ms) ? 0 : ms;
     };
 
+    const byType = summary?.by_type;
+
     return ANALYSIS_GROUPS.map((group) => {
       const items = reports.filter(
         (report) => String(report.analysis_type || '').toLowerCase() === group.id
@@ -236,25 +272,50 @@ export default function SecurityAnalysisPage() {
       const recent = [...items]
         .sort((a, b) => getTimestamp(b.created_at) - getTimestamp(a.created_at))
         .slice(0, 3);
+
+      const typeSummary = typeSummaries[group.id] || null;
+      const count =
+        typeof typeSummary?.total_reports === 'number'
+          ? typeSummary.total_reports
+          : readMapCount(byType, group.id);
+      const avgRiskScore = normalizeAverageScore(typeSummary?.average_risk_score);
+      const riskCounts = typeSummary ? readRiskCounts(typeSummary) : null;
+
       return {
         ...group,
         items,
-        count: items.length,
-        avgRiskScore: computeAverageScore(items),
-        riskCounts: computeRiskCounts(items),
+        count,
+        avgRiskScore,
+        riskCounts,
         recent,
       };
     });
-  }, [reports]);
+  }, [reports, summary, typeSummaries]);
 
-  const overallRiskCounts = useMemo(() => computeRiskCounts(reports), [reports]);
-  const overallAvgRiskScore = useMemo(() => computeAverageScore(reports), [reports]);
+  const hasOverallSummary = Boolean(summary && typeof summary === 'object');
+  const hasOverallRiskBreakdown = Boolean(
+    summary?.by_risk_level && typeof summary.by_risk_level === 'object'
+  );
+  const overallRiskCounts = useMemo(
+    () => (hasOverallRiskBreakdown ? readRiskCounts(summary) : null),
+    [hasOverallRiskBreakdown, summary]
+  );
+  const overallAvgRiskScore = normalizeAverageScore(summary?.average_risk_score);
   const selectedGroup =
     groupedOverview.find((group) => group.id === selectedGroupId) || groupedOverview[0];
 
-  const hasSavedReports = reports.length > 0;
-  const displayedTotal = totalReports ?? reports.length;
-  const isTruncated = totalReports !== null && totalReports > reports.length;
+  const displayedTotal =
+    typeof summary?.total_reports === 'number' && Number.isFinite(summary.total_reports)
+      ? summary.total_reports
+      : null;
+  const hasSavedReports = (displayedTotal !== null && displayedTotal > 0) || reports.length > 0;
+  const breakdownTotal = overallRiskCounts
+    ? overallRiskCounts.critical +
+      overallRiskCounts.high +
+      overallRiskCounts.medium +
+      overallRiskCounts.low +
+      overallRiskCounts.unclassified
+    : null;
 
   return (
     <div className="space-y-7">
@@ -485,7 +546,9 @@ export default function SecurityAnalysisPage() {
                             High / Critical
                           </p>
                           <p className="mt-1 text-lg font-semibold leading-none text-[#872B2B] tabular-nums">
-                            {selectedGroup.riskCounts.high + selectedGroup.riskCounts.critical}
+                            {selectedGroup.riskCounts
+                              ? selectedGroup.riskCounts.high + selectedGroup.riskCounts.critical
+                              : '—'}
                           </p>
                         </div>
                         <div className="col-span-2 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] p-3 sm:col-span-1">
@@ -493,7 +556,9 @@ export default function SecurityAnalysisPage() {
                             Low / Medium
                           </p>
                           <p className="mt-1 text-lg font-semibold leading-none text-[#246348] tabular-nums">
-                            {selectedGroup.riskCounts.low + selectedGroup.riskCounts.medium}
+                            {selectedGroup.riskCounts
+                              ? selectedGroup.riskCounts.low + selectedGroup.riskCounts.medium
+                              : '—'}
                           </p>
                         </div>
                       </div>
@@ -511,42 +576,58 @@ export default function SecurityAnalysisPage() {
                           </Link>
                         </div>
 
-                        <div className="divide-y divide-[#EDF0F5] overflow-hidden rounded-lg border border-[#E5E9F0]">
-                          {selectedGroup.recent.map((report) => {
-                            const risk = getRiskMeta(report.risk_level);
-                            const RiskIcon = risk.icon;
-                            return (
-                              <div
-                                key={report.id}
-                                className="flex flex-col gap-1.5 bg-white px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
-                              >
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <p className="truncate font-medium text-[#1E2430]">
-                                    {report.target_summary || 'Saved analysis report'}
-                                  </p>
-                                  <p className="flex items-center gap-1 text-[11px] text-[#64748B]">
-                                    <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span>{formatDate(report.created_at)}</span>
-                                  </p>
+                        {recentReportsError ? (
+                          <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-4 py-4 text-center">
+                            <p className="text-xs text-[#64748B]">
+                              Recent reports are currently unavailable.
+                            </p>
+                          </div>
+                        ) : selectedGroup.recent.length === 0 ? (
+                          <div className="rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-4 py-4 text-center">
+                            <p className="text-xs text-[#64748B]">
+                              {selectedGroup.count === 0
+                                ? 'No saved reports in this category yet.'
+                                : `No recent ${selectedGroup.label.toLowerCase()} reports found in the latest 50 records.`}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-[#EDF0F5] overflow-hidden rounded-lg border border-[#E5E9F0]">
+                            {selectedGroup.recent.map((report) => {
+                              const risk = getRiskMeta(report.risk_level);
+                              const RiskIcon = risk.icon;
+                              return (
+                                <div
+                                  key={report.id}
+                                  className="flex flex-col gap-1.5 bg-white px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="truncate font-medium text-[#1E2430]">
+                                      {report.target_summary || 'Saved analysis report'}
+                                    </p>
+                                    <p className="flex items-center gap-1 text-[11px] text-[#64748B]">
+                                      <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      <span>{formatDate(report.created_at)}</span>
+                                    </p>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    {typeof report.risk_score === 'number' &&
+                                      !Number.isNaN(report.risk_score) && (
+                                        <span className="font-mono text-[11px] text-[#475569] tabular-nums">
+                                          {report.risk_score}/100
+                                        </span>
+                                      )}
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${risk.badge}`}
+                                    >
+                                      <RiskIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      {risk.label}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                  {typeof report.risk_score === 'number' &&
-                                    !Number.isNaN(report.risk_score) && (
-                                      <span className="font-mono text-[11px] text-[#475569] tabular-nums">
-                                        {report.risk_score}/100
-                                      </span>
-                                    )}
-                                  <span
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${risk.badge}`}
-                                  >
-                                    <RiskIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    {risk.label}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
@@ -562,7 +643,7 @@ export default function SecurityAnalysisPage() {
                     Average Risk Score
                   </h4>
                   <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                    {displayedTotal} saved
+                    {displayedTotal !== null ? `${displayedTotal} saved` : 'Unavailable'}
                   </span>
                 </div>
                 <div className="mt-3 flex items-baseline gap-1.5">
@@ -584,8 +665,11 @@ export default function SecurityAnalysisPage() {
                   </div>
                 )}
                 <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#64748B]">
-                  Higher score indicates higher scam risk (0 Low &ndash; 100 Critical).
-                  {isTruncated ? ` Based on latest ${reports.length} of ${totalReports} reports.` : ''}
+                  {overallAvgRiskScore !== null
+                    ? 'Higher score indicates higher scam risk (0 Low – 100 Critical) across all saved reports.'
+                    : hasOverallSummary
+                      ? 'No scored reports available yet.'
+                      : 'Summary statistics are currently unavailable.'}
                 </p>
               </SectionCard>
 
@@ -595,50 +679,93 @@ export default function SecurityAnalysisPage() {
                     Risk Level Breakdown
                   </h4>
                   <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
-                    Across {reports.length} loaded {reports.length === 1 ? 'report' : 'reports'}
+                    {displayedTotal !== null
+                      ? `Across ${displayedTotal} saved ${displayedTotal === 1 ? 'report' : 'reports'}`
+                      : 'Summary unavailable'}
                   </p>
                 </div>
 
-                <div className="mt-4 flex h-2.5 w-full overflow-hidden rounded-full bg-[#F1F4F8]">
-                  {RISK_LEVELS.map((level) => {
-                    const count = overallRiskCounts[level.key];
-                    const pct = reports.length > 0 ? (count / reports.length) * 100 : 0;
-                    if (pct <= 0) return null;
-                    return (
-                      <div
-                        key={level.key}
-                        className={`${level.bar} h-full border-r border-white last:border-r-0`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    );
-                  })}
-                </div>
-
-                <div className="mt-4 divide-y divide-[#EDF0F5] border-t border-[#EDF0F5]">
-                  {RISK_LEVELS.map((level) => {
-                    const count = overallRiskCounts[level.key];
-                    const pct =
-                      reports.length > 0 ? Math.round((count / reports.length) * 100) : 0;
-                    return (
-                      <div
-                        key={level.key}
-                        className="flex items-center justify-between gap-3 py-2 text-[12.5px]"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`h-2.5 w-2.5 shrink-0 rounded-sm ${level.dot}`}
-                            aria-hidden="true"
+                {!overallRiskCounts ? (
+                  <div className="mt-4 rounded-lg border border-[#E5E9F0] bg-[#F8F9FB] px-4 py-6 text-center">
+                    <p className="text-xs font-medium text-[#1E2430]">—</p>
+                    <p className="mt-1 text-[11.5px] text-[#64748B]">
+                      Risk level breakdown is currently unavailable.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="mt-4 flex h-2.5 w-full overflow-hidden rounded-full bg-[#F1F4F8]">
+                      {RISK_LEVELS.map((level) => {
+                        const count = overallRiskCounts[level.key];
+                        const pct = breakdownTotal > 0 ? (count / breakdownTotal) * 100 : 0;
+                        if (pct <= 0) return null;
+                        return (
+                          <div
+                            key={level.key}
+                            className={`${level.bar} h-full border-r border-white last:border-r-0`}
+                            style={{ width: `${pct}%` }}
                           />
-                          <span className="font-medium text-[#334155]">{level.label}</span>
+                        );
+                      })}
+                      {overallRiskCounts.unclassified > 0 && breakdownTotal > 0 && (
+                        <div
+                          className="h-full border-r border-white bg-[#94A3B8] last:border-r-0"
+                          style={{
+                            width: `${(overallRiskCounts.unclassified / breakdownTotal) * 100}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="mt-4 divide-y divide-[#EDF0F5] border-t border-[#EDF0F5]">
+                      {RISK_LEVELS.map((level) => {
+                        const count = overallRiskCounts[level.key];
+                        const pct =
+                          breakdownTotal > 0 ? Math.round((count / breakdownTotal) * 100) : 0;
+                        return (
+                          <div
+                            key={level.key}
+                            className="flex items-center justify-between gap-3 py-2 text-[12.5px]"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`h-2.5 w-2.5 shrink-0 rounded-sm ${level.dot}`}
+                                aria-hidden="true"
+                              />
+                              <span className="font-medium text-[#334155]">{level.label}</span>
+                            </div>
+                            <div className="flex items-center gap-3 tabular-nums">
+                              <span className="font-semibold text-[#1E2430]">{count}</span>
+                              <span className="w-8 text-right text-xs text-[#64748B]">{pct}%</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {overallRiskCounts.unclassified > 0 && (
+                        <div className="flex items-center justify-between gap-3 py-2 text-[12.5px]">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-sm bg-[#94A3B8]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium text-[#334155]">Unclassified</span>
+                          </div>
+                          <div className="flex items-center gap-3 tabular-nums">
+                            <span className="font-semibold text-[#1E2430]">
+                              {overallRiskCounts.unclassified}
+                            </span>
+                            <span className="w-8 text-right text-xs text-[#64748B]">
+                              {breakdownTotal > 0
+                                ? Math.round((overallRiskCounts.unclassified / breakdownTotal) * 100)
+                                : 0}
+                              %
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-3 tabular-nums">
-                          <span className="font-semibold text-[#1E2430]">{count}</span>
-                          <span className="w-8 text-right text-xs text-[#64748B]">{pct}%</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </SectionCard>
             </div>
           </div>

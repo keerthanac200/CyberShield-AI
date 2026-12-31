@@ -208,6 +208,26 @@ export default function UrlAnalyzerPanel() {
   const hasScore =
     typeof result?.risk_score === 'number' && !Number.isNaN(result.risk_score);
 
+  const seenIndicators = new Set();
+  const suspiciousIndicators = Array.isArray(result?.suspicious_indicators)
+    ? result.suspicious_indicators.filter((item) => {
+        if (typeof item !== 'string') return true;
+        const normalized = item.trim().toLowerCase();
+        if (!normalized || seenIndicators.has(normalized)) return false;
+        seenIndicators.add(normalized);
+        return true;
+      })
+    : [];
+  const uniqueSuspiciousCharacteristics = Array.isArray(result?.suspicious_characteristics)
+    ? result.suspicious_characteristics.filter((item) => {
+        if (typeof item !== 'string') return true;
+        const normalized = item.trim().toLowerCase();
+        if (!normalized || seenIndicators.has(normalized)) return false;
+        seenIndicators.add(normalized);
+        return true;
+      })
+    : [];
+
   return (
     <div className="space-y-5">
       {/* Input card */}
@@ -476,7 +496,7 @@ export default function UrlAnalyzerPanel() {
 
             <ListSection
               title="Suspicious Indicators"
-              items={result.suspicious_indicators}
+              items={suspiciousIndicators}
               icon={AlertTriangle}
               containerClass="border-[#EED0D0] bg-[#FDF2F2]/60"
               titleClass="text-[#9B3B3B]"
@@ -485,7 +505,7 @@ export default function UrlAnalyzerPanel() {
 
             <ListSection
               title="Suspicious Characteristics"
-              items={result.suspicious_characteristics}
+              items={uniqueSuspiciousCharacteristics}
               icon={AlertCircle}
               containerClass="border-[#EBD9AE] bg-[#FDF8EC]/60"
               titleClass="text-[#826016]"
