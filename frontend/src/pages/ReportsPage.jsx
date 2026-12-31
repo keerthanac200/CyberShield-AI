@@ -927,7 +927,7 @@ export default function ReportsPage() {
   const [riskLevel, setRiskLevel] = useState('All');
 
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState(null);
   const [totalPages, setTotalPages] = useState(1);
 
   const [loading, setLoading] = useState(true);
@@ -994,8 +994,9 @@ export default function ReportsPage() {
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setReports([]);
-      setTotal(0);
+      setTotal(null);
       setTotalPages(1);
+      setSummary(null);
       setError(
         err?.message || 'Unable to load saved reports. Please try again.'
       );
@@ -1048,7 +1049,9 @@ export default function ReportsPage() {
   const activeFilterOption =
     TYPE_OPTIONS.find((opt) => opt.value === analysisType) || TYPE_OPTIONS[0];
 
-  const totalSavedCount = summary?.total_reports ?? total;
+  const totalSavedCount = error
+    ? null
+    : (summary?.total_reports ?? total);
 
   const handleTypeChange = (value) => {
     setAnalysisType(value);
@@ -1192,15 +1195,21 @@ export default function ReportsPage() {
               Total Saved Reports
             </span>
             <div className="mt-1 flex items-baseline gap-2">
-              <strong className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
-                {totalSavedCount}
-              </strong>
+              {totalSavedCount === null && !loading ? (
+                <strong className="text-[18px] font-semibold leading-tight text-[#872B2B]">
+                  Unavailable
+                </strong>
+              ) : (
+                <strong className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
+                  {totalSavedCount === null ? '—' : totalSavedCount}
+                </strong>
+              )}
               {loading && (
                 <span className="text-[11px] text-[#64748B]">Updating...</span>
               )}
             </div>
             <p className="mt-1 truncate text-[11.5px] text-[#64748B]">
-              {activeFilterOption.description}
+              {error ? 'Could not load report totals' : activeFilterOption.description}
             </p>
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">

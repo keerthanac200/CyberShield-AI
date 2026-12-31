@@ -169,6 +169,86 @@ function formatDate(value) {
   }).format(date);
 }
 
+function classifyReportsError(err) {
+  const status = typeof err?.status === 'number' ? err.status : null;
+  const fallbackMessage =
+    err?.message || 'Unable to fetch saved reports from the backend right now.';
+
+  if (status === 401) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Authentication required',
+      summary: 'Authentication required (HTTP 401)',
+      message:
+        err?.message ||
+        'Your session could not be authenticated. Please refresh to start a new session.',
+    };
+  }
+
+  if (status === 404) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Reports endpoint not found',
+      summary: 'Reports API not found (HTTP 404)',
+      message:
+        err?.message || 'The requested reports endpoint was not found on the backend.',
+    };
+  }
+
+  if (status === 500) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Backend server error',
+      summary: 'Server error (HTTP 500)',
+      message:
+        err?.message || 'The backend encountered an internal server error.',
+    };
+  }
+
+  if (status === 503) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Service temporarily unavailable',
+      summary: 'Service unavailable (HTTP 503)',
+      message:
+        err?.message || 'The backend service is temporarily unavailable.',
+    };
+  }
+
+  if (status !== null) {
+    return {
+      kind: 'http',
+      status,
+      title: `Reports API error (HTTP ${status})`,
+      summary: `API error (HTTP ${status})`,
+      message: fallbackMessage,
+    };
+  }
+
+  if (err?.code === 'timeout') {
+    return {
+      kind: 'timeout',
+      status: null,
+      title: 'Reports request timed out',
+      summary: 'Request timed out',
+      message:
+        err?.message || 'The server took too long to respond. Please try again.',
+    };
+  }
+
+  return {
+    kind: 'network',
+    status: null,
+    title: 'Unable to reach reports server',
+    summary: 'Could not reach reports API',
+    message: fallbackMessage,
+  };
+}
+
 export default function DashboardPage() {
   const { status, data, error: healthError, refresh: refreshHealth } = useBackendHealth();
   const { settings } = useLocalSettings();
@@ -176,7 +256,7 @@ export default function DashboardPage() {
   const [recentReports, setRecentReports] = useState([]);
   const [totalReports, setTotalReports] = useState(null);
   const [reportsLoading, setReportsLoading] = useState(true);
-  const [reportsError, setReportsError] = useState('');
+  const [reportsError, setReportsError] = useState(null);
   const abortRef = useRef(null);
 
   const loadDashboardData = useCallback(async () => {
@@ -187,7 +267,7 @@ export default function DashboardPage() {
     abortRef.current = controller;
 
     setReportsLoading(true);
-    setReportsError('');
+    setReportsError(null);
 
     try {
       const [listResult, summaryResult] = await Promise.allSettled([
@@ -211,16 +291,13 @@ export default function DashboardPage() {
       } else if (listResult.reason?.code !== 'aborted') {
         setRecentReports([]);
         setTotalReports(null);
-        setReportsError(
-          listResult.reason?.message ||
-            'Unable to fetch saved reports from the backend right now.'
-        );
+        setReportsError(classifyReportsError(listResult.reason));
       }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setRecentReports([]);
       setTotalReports(null);
-      setReportsError(err?.message || 'Unable to load dashboard data.');
+      setReportsError(classifyReportsError(err));
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -300,16 +377,16 @@ export default function DashboardPage() {
             <p className="text-xs font-medium text-[#64748B]">Total Saved Reports</p>
             {reportsLoading ? (
               <div className="mt-1.5 h-8 w-16 animate-pulse rounded bg-[#EDF0F5]" />
-            ) : reportsError ? (
+            ) : reportsError || totalReports === null ? (
               <p className="text-[14px] font-semibold text-[#872B2B]">Unavailable</p>
             ) : (
               <p className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
-                {totalReports ?? 0}
+                {totalReports}
               </p>
             )}
             <p className="truncate text-[11.5px] text-[#64748B]">
               {reportsError
-                ? 'Could not reach reports API'
+                ? reportsError.summary
                 : 'Actual count from backend storage'}
             </p>
           </div>
@@ -478,13 +555,17 @@ export default function DashboardPage() {
             className="flex flex-col items-center justify-center rounded-xl border border-[#E6C2C2] bg-[#FAEDED]/70 px-6 py-10 text-center"
           >
             <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#E6C2C2] bg-white text-[#872B2B]">
-              <CloudOff className="h-5 w-5" aria-hidden="true" />
+              {reportsError.kind === 'network' ? (
+                <CloudOff className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-5 w-5" aria-hidden="true" />
+              )}
             </div>
             <h4 className="mt-3 text-sm font-semibold text-[#7A2727]">
-              Unable to load recent reports
+              {reportsError.title}
             </h4>
             <p className="mt-1 max-w-md text-xs leading-relaxed text-[#8C4343]">
-              {reportsError}
+              {reportsError.message}
             </p>
             <button
               type="button"
