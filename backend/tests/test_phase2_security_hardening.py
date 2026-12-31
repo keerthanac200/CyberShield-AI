@@ -107,10 +107,10 @@ class TestPhase2ValidationErrorSanitization(unittest.TestCase):
         self.assertEqual(resp_url.status_code, 422)
         self.assertNotIn(secret, resp_url.text)
 
-    def test_422_on_invalid_client_id_does_not_echo_header_value(self) -> None:
+    def test_401_on_legacy_client_id_without_bearer_does_not_echo_header_value(self) -> None:
         bad_secret = "not-a-uuid-SECRET-TOKEN-12345"
         resp = self.client.get("/api/v1/reports", headers={"X-Client-Id": bad_secret})
-        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(resp.status_code, 401)
         self.assertNotIn(bad_secret, resp.text)
         self.assertEqual(resp.headers.get("cache-control"), "no-store")
 

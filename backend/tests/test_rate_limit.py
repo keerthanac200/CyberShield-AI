@@ -432,25 +432,33 @@ class TestRateLimitMiddlewareIntegration(unittest.TestCase):
             self.assertEqual(self.client.post("/api/v1/chat", json={"message": "What is phishing?"}).status_code, 200)
 
     def test_normal_report_saving_unaffected_and_429_does_not_save(self) -> None:
+        from app.services.auth_service import set_session_repository
+        from tests.auth_test_helpers import mint_bearer_headers, setup_test_auth_env
+
         repo = InMemoryReportRepository()
         set_report_repository(repo)
+        sess_repo = setup_test_auth_env()
         client_id = "22222222-2222-4222-8222-222222222222"
+        auth_headers = mint_bearer_headers(sess_repo, client_id)
         env = {
             "AI_PROVIDER": "rule_based",
             "RATE_LIMIT_ENABLED": "true",
             "RATE_LIMIT_GLOBAL_MESSAGE_MAX": "1",
         }
-        with patch.dict(os.environ, env, clear=False):
-            r1 = self.client.post(
-                "/api/v1/analyze/message",
-                json={"message": "Share your OTP 123456 now"},
-                headers={"X-Client-Id": client_id},
-            )
-            r2 = self.client.post(
-                "/api/v1/analyze/message",
-                json={"message": "Second message blocked"},
-                headers={"X-Client-Id": client_id},
-            )
+        try:
+            with patch.dict(os.environ, env, clear=False):
+                r1 = self.client.post(
+                    "/api/v1/analyze/message",
+                    json={"message": "Share your OTP 123456 now"},
+                    headers=auth_headers,
+                )
+                r2 = self.client.post(
+                    "/api/v1/analyze/message",
+                    json={"message": "Second message blocked"},
+                    headers=auth_headers,
+                )
+        finally:
+            set_session_repository(None)
         self.assertEqual(r1.status_code, 200)
         self.assertIsNotNone(r1.json().get("report_id"))
         self.assertEqual(r2.status_code, 429)

@@ -20,6 +20,7 @@ from app.models.schemas import (
     RiskLevel,
 )
 from app.services import report_service
+from app.services.auth_service import set_session_repository
 from app.services.report_service import (
     InMemoryReportRepository,
     PostgresReportRepository,
@@ -28,6 +29,7 @@ from app.services.report_service import (
     run_retention_cleanup_if_enabled,
 )
 from app.utils.redaction import redact_sensitive_text
+from tests.auth_test_helpers import mint_bearer_headers, setup_test_auth_env
 
 _CLIENT_A = str(uuid.uuid4())
 _CLIENT_B = str(uuid.uuid4())
@@ -62,11 +64,13 @@ class TestPhase1BDatabaseRedaction(unittest.TestCase):
 
         reset_rate_limiter()
         self.repo = InMemoryReportRepository()
+        self.sess_repo = setup_test_auth_env()
         report_service.set_report_repository(self.repo)
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
         report_service.set_report_repository(None)
+        set_session_repository(None)
 
     def test_redact_sensitive_text_covers_all_phase1a_secret_categories(self) -> None:
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6y"
@@ -154,7 +158,7 @@ class TestPhase1BDatabaseRedaction(unittest.TestCase):
 
         detail = self.client.get(
             f"/api/v1/reports/{report_id}",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=mint_bearer_headers(self.sess_repo, _CLIENT_A),
         ).json()
 
         # Numeric & structural metadata preserved
@@ -200,10 +204,12 @@ class TestPhase1BScreenshotFilenamePrivacy(unittest.TestCase):
 
         reset_rate_limiter()
         self.repo = InMemoryReportRepository()
+        self.sess_repo = setup_test_auth_env()
         report_service.set_report_repository(self.repo)
 
     def tearDown(self) -> None:
         report_service.set_report_repository(None)
+        set_session_repository(None)
 
     def test_sensitive_original_filenames_anonymized_in_response_db_and_logs(self) -> None:
         sensitive_names = [
@@ -211,7 +217,7 @@ class TestPhase1BScreenshotFilenamePrivacy(unittest.TestCase):
             ("john.doe@bank.co.in_statement.png", "john.doe", ".png"),
             ("Aadhaar_2345_6789_0123.png", "2345", ".png"),
         ]
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = mint_bearer_headers(self.sess_repo, _CLIENT_A)
 
         for orig_name, marker, ext in sensitive_names:
             with self.subTest(orig_name=orig_name):
@@ -240,7 +246,7 @@ class TestPhase1BScreenshotFilenamePrivacy(unittest.TestCase):
                 self.assertNotIn(marker, "\n".join(logs.output))
 
     def test_empty_ocr_uses_generic_summary_without_filename(self) -> None:
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = mint_bearer_headers(self.sess_repo, _CLIENT_A)
         with patch("app.api.routes.screenshot.extract_text_from_image", return_value=""):
             resp = self.client.post(
                 "/api/v1/analyze/screenshot",
@@ -275,11 +281,13 @@ class TestPhase1BRetentionAndBulkDelete(unittest.TestCase):
 
         reset_rate_limiter()
         self.repo = InMemoryReportRepository()
+        self.sess_repo = setup_test_auth_env()
         report_service.set_report_repository(self.repo)
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
         report_service.set_report_repository(None)
+        set_session_repository(None)
 
     def test_retention_defaults_disabled_and_invalid_values_fall_back_safely(self) -> None:
         with patch.dict(os.environ, {}, clear=False):
@@ -349,16 +357,16 @@ class TestPhase1BRetentionAndBulkDelete(unittest.TestCase):
         self.assertTrue(any("WHERE client_scope = %s" in sql and params == (_CLIENT_A,) for sql, params in executed))
 
     def test_bulk_delete_endpoint_scoped_idempotent_and_errors(self) -> None:
-        headers_a = {"X-Client-Id": _CLIENT_A}
-        headers_b = {"X-Client-Id": _CLIENT_B}
+        headers_a = mint_bearer_headers(self.sess_repo, _CLIENT_A)
+        headers_b = mint_bearer_headers(self.sess_repo, _CLIENT_B)
 
         self.repo.save(_make_record(_CLIENT_A))
         self.repo.save(_make_record(_CLIENT_A))
         self.repo.save(_make_record(_CLIENT_B))
 
-        # Missing / invalid client id -> 422
-        self.assertEqual(self.client.delete("/api/v1/reports").status_code, 422)
-        self.assertEqual(self.client.delete("/api/v1/reports", headers={"X-Client-Id": "bad"}).status_code, 422)
+        # Missing / legacy X-Client-Id without Bearer -> 401 Unauthorized
+        self.assertEqual(self.client.delete("/api/v1/reports").status_code, 401)
+        self.assertEqual(self.client.delete("/api/v1/reports", headers={"X-Client-Id": "bad"}).status_code, 401)
 
         # Client A deletes only their 2 reports; Client B stays intact
         with self.assertLogs("app.services.report_service", level="INFO") as logs:

@@ -21,9 +21,11 @@ from app.models.schemas import (
     UrlAction,
 )
 from app.services import ai_service, chatbot_service, report_service
+from app.services.auth_service import set_session_repository
 from app.services.report_service import InMemoryReportRepository, get_database_url, get_report_retention_days
 from app.services.url_service import analyze_url, clear_url_cache
 from app.utils.redaction import redact_for_ai, redact_sensitive_text
+from tests.auth_test_helpers import mint_bearer_headers, setup_test_auth_env
 
 _CLIENT_A = str(uuid.uuid4())
 _CLIENT_B = str(uuid.uuid4())
@@ -62,11 +64,13 @@ class TestPhase1CDPrivacyAndSecurity(unittest.IsolatedAsyncioTestCase):
         reset_rate_limiter()
         clear_url_cache()
         self.repo = InMemoryReportRepository()
+        self.sess_repo = setup_test_auth_env()
         report_service.set_report_repository(self.repo)
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def tearDown(self) -> None:
         report_service.set_report_repository(None)
+        set_session_repository(None)
         clear_url_cache()
 
     def test_redaction_consistency_between_ai_and_db_pipelines(self) -> None:
@@ -196,8 +200,8 @@ class TestPhase1CDPrivacyAndSecurity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 422)
 
     def test_screenshot_anonymous_filename_and_db_isolation_and_bulk_delete(self) -> None:
-        ha = {"X-Client-Id": _CLIENT_A}
-        hb = {"X-Client-Id": _CLIENT_B}
+        ha = mint_bearer_headers(self.sess_repo, _CLIENT_A)
+        hb = mint_bearer_headers(self.sess_repo, _CLIENT_B)
 
         with patch(
             "app.api.routes.screenshot.extract_text_from_image",
@@ -222,8 +226,8 @@ class TestPhase1CDPrivacyAndSecurity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(del_a.json(), {"success": True, "deleted_count": 1})
         self.assertEqual(self.client.get("/api/v1/reports", headers=hb).json()["total"], 1)
 
-        # Invalid client id rejected
-        self.assertEqual(self.client.delete("/api/v1/reports", headers={"X-Client-Id": "invalid"}).status_code, 422)
+        # Unauthenticated / legacy client id rejected with 401
+        self.assertEqual(self.client.delete("/api/v1/reports", headers={"X-Client-Id": "invalid"}).status_code, 401)
 
     def test_database_url_non_strict_sslmode_warns_without_leaking_credentials(self) -> None:
         secret_url = "postgresql://myuser:SUPER_SECRET_PW@neon.example/db?sslmode=disable"
@@ -250,7 +254,7 @@ class TestPhase1CDPrivacyAndSecurity(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("postgresql://user:LEAKED_PASS@host/db")
 
         report_service.set_report_repository(SecretFailingRepo())
-        resp = self.client.get("/api/v1/reports", headers={"X-Client-Id": _CLIENT_A})
+        resp = self.client.get("/api/v1/reports", headers=mint_bearer_headers(self.sess_repo, _CLIENT_A))
         self.assertEqual(resp.status_code, 503)
         self.assertNotIn("LEAKED_PASS", resp.text)
         self.assertEqual(resp.headers.get("cache-control"), "no-store")

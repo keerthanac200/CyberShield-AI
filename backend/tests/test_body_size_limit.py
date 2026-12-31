@@ -423,7 +423,7 @@ class TestMaxJsonBodySizeIntegration(unittest.TestCase):
 
     def test_get_delete_and_options_unaffected(self) -> None:
         self.assertEqual(self.client.get("/api/v1/emergency/phishing").status_code, 200)
-        self.assertEqual(self.client.delete("/api/v1/reports").status_code, 422)
+        self.assertEqual(self.client.delete("/api/v1/reports").status_code, 401)
         preflight = self.client.options(
             "/api/v1/analyze/message",
             headers={

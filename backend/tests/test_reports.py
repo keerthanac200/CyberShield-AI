@@ -12,8 +12,10 @@ from PIL import Image
 from app.main import app
 from app.models.schemas import AnalysisType, RiskLevel
 from app.services import report_service
+from app.services.auth_service import set_session_repository
 from app.services.report_service import InMemoryReportRepository, PostgresReportRepository
 from app.utils.redaction import redact_sensitive_text, sanitize_url_for_storage
+from tests.auth_test_helpers import mint_bearer_headers, setup_test_auth_env
 
 _CLIENT_A = str(uuid.uuid4())
 _CLIENT_B = str(uuid.uuid4())
@@ -74,13 +76,17 @@ class TestReportsApiAndIsolation(unittest.TestCase):
 
     def setUp(self) -> None:
         self.repo = InMemoryReportRepository()
+        self.sess_repo = setup_test_auth_env()
+        self.headers_a = mint_bearer_headers(self.sess_repo, _CLIENT_A)
+        self.headers_b = mint_bearer_headers(self.sess_repo, _CLIENT_B)
         report_service.set_report_repository(self.repo)
 
     def tearDown(self) -> None:
         report_service.set_report_repository(None)
+        set_session_repository(None)
 
     def test_auto_save_message_screenshot_and_url_with_redaction(self) -> None:
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
 
         # 1. Message analysis auto-saves redacted summary (no OTP/PAN/password stored)
         with patch.dict(os.environ, {"AI_PROVIDER": "rule_based"}):
@@ -147,7 +153,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertEqual(url_detail.json()["normalized_host"], "sbi-kyc-update.xyz")
 
     def test_screenshot_no_readable_text_still_saves_safely(self) -> None:
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
         with patch("app.api.routes.screenshot.extract_text_from_image", return_value=""):
             resp = self.client.post(
                 "/api/v1/analyze/screenshot",
@@ -170,7 +176,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertEqual(len(self.repo.raw_records_for_test()), 0)
 
     def test_pagination_filtering_summary_and_delete(self) -> None:
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
         with patch.dict(os.environ, {"AI_PROVIDER": "rule_based"}):
             self.client.post("/api/v1/analyze/message", headers=headers, json={"message": "Hello!"})
             self.client.post(
@@ -213,8 +219,8 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/v1/reports/{url_id}", headers=headers).status_code, 404)
 
     def test_strict_client_isolation(self) -> None:
-        headers_a = {"X-Client-Id": _CLIENT_A}
-        headers_b = {"X-Client-Id": _CLIENT_B}
+        headers_a = self.headers_a
+        headers_b = self.headers_b
 
         with patch.dict(os.environ, {"AI_PROVIDER": "rule_based"}):
             report_a = self.client.post(
@@ -233,20 +239,20 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/v1/reports/{report_a}", headers=headers_a).status_code, 200)
 
     def test_missing_or_invalid_client_id_and_report_id_rejected(self) -> None:
-        self.assertEqual(self.client.get("/api/v1/reports").status_code, 422)
-        self.assertEqual(self.client.get("/api/v1/reports", headers={"X-Client-Id": "not-a-uuid"}).status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/reports").status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/reports", headers={"X-Client-Id": "not-a-uuid"}).status_code, 401)
         self.assertEqual(
-            self.client.get("/api/v1/reports/not-a-uuid", headers={"X-Client-Id": _CLIENT_A}).status_code,
+            self.client.get("/api/v1/reports/not-a-uuid", headers=self.headers_a).status_code,
             422,
         )
-        self.assertEqual(
-            self.client.post(
-                "/api/v1/analyze/url",
-                headers={"X-Client-Id": "invalid"},
-                json={"url": "https://google.com"},
-            ).status_code,
-            422,
+        # Legacy X-Client-Id without Bearer on analysis route does not save or fail analysis
+        anon = self.client.post(
+            "/api/v1/analyze/url",
+            headers={"X-Client-Id": "invalid"},
+            json={"url": "https://google.com"},
         )
+        self.assertEqual(anon.status_code, 200)
+        self.assertIsNone(anon.json()["report_id"])
 
     def test_database_unavailable_is_non_fatal_for_analysis_and_503_for_reports(self) -> None:
         class FailingRepo(InMemoryReportRepository):
@@ -260,7 +266,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
                 raise RuntimeError("db down")
 
         report_service.set_report_repository(FailingRepo())
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
 
         with patch.dict(os.environ, {"AI_PROVIDER": "rule_based"}):
             msg_resp = self.client.post("/api/v1/analyze/message", headers=headers, json={"message": "Hello"})
@@ -328,7 +334,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         from app.models.schemas import AnalysisProvider, MessageAnalysisResponse, UrlAction, UrlAnalysisResponse
         import asyncio
 
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
         msg_response = MessageAnalysisResponse(
             risk_level=RiskLevel.HIGH,
             risk_score=80,
@@ -403,7 +409,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
 
     def test_nil_uuid_characterizes_current_acceptance(self) -> None:
         nil_uuid = "00000000-0000-0000-0000-000000000000"
-        headers = {"X-Client-Id": nil_uuid}
+        headers = mint_bearer_headers(self.sess_repo, nil_uuid)
         save_resp = self.client.post(
             "/api/v1/analyze/url",
             headers=headers,
@@ -422,7 +428,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         uuid_v5 = str(uuid.uuid5(uuid.NAMESPACE_DNS, "cybershield.example"))
         for candidate in (uuid_v1, uuid_v5):
             with self.subTest(client_id=candidate):
-                headers = {"X-Client-Id": candidate}
+                headers = mint_bearer_headers(self.sess_repo, candidate)
                 resp = self.client.post(
                     "/api/v1/analyze/url",
                     headers=headers,
@@ -437,26 +443,20 @@ class TestReportsApiAndIsolation(unittest.TestCase):
     def test_uuid_canonicalization_matches_same_client_scope(self) -> None:
         saved_id = self.client.post(
             "/api/v1/analyze/url",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=self.headers_a,
             json={"url": "https://wikipedia.org"},
         ).json()["report_id"]
         self.assertIsNotNone(saved_id)
 
-        variants = (
-            _CLIENT_A.upper(),
-            _CLIENT_A.replace("-", ""),
-            f"  {_CLIENT_A}  ",
-        )
-        for variant in variants:
+        # Even uppercase/stripped legacy X-Client-Id without Bearer cannot read A's report
+        for variant in (_CLIENT_A.upper(), _CLIENT_A.replace("-", ""), f"  {_CLIENT_A}  "):
             with self.subTest(variant=variant):
-                headers = {"X-Client-Id": variant}
-                listing = self.client.get("/api/v1/reports", headers=headers)
-                self.assertEqual(listing.status_code, 200)
-                self.assertEqual(listing.json()["total"], 1)
-                detail = self.client.get(f"/api/v1/reports/{saved_id}", headers=headers)
-                self.assertEqual(detail.status_code, 200)
-                self.assertEqual(detail.json()["id"], saved_id)
-
+                self.assertEqual(
+                    self.client.get("/api/v1/reports", headers={"X-Client-Id": variant}).status_code,
+                    401,
+                )
+        # Valid Bearer token for A accesses canonical report
+        self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=self.headers_a).status_code, 200)
         self.assertEqual(self.repo.raw_records_for_test()[0].client_scope, _CLIENT_A)
 
     def test_whitespace_only_client_id_behavior(self) -> None:
@@ -470,49 +470,49 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         self.assertIsNone(opt_resp.json()["report_id"])
         self.assertEqual(len(self.repo.raw_records_for_test()), 0)
 
-        self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 422)
-        self.assertEqual(self.client.get("/api/v1/reports/summary", headers=headers).status_code, 422)
-        self.assertEqual(self.client.delete("/api/v1/reports", headers=headers).status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/reports/summary", headers=headers).status_code, 401)
+        self.assertEqual(self.client.delete("/api/v1/reports", headers=headers).status_code, 401)
 
     def test_delete_invalid_report_id_returns_422(self) -> None:
         saved_id = self.client.post(
             "/api/v1/analyze/url",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=self.headers_a,
             json={"url": "https://wikipedia.org"},
         ).json()["report_id"]
         resp = self.client.delete(
             "/api/v1/reports/not-a-uuid",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=self.headers_a,
         )
         self.assertEqual(resp.status_code, 422)
         self.assertEqual(
-            self.client.get(f"/api/v1/reports/{saved_id}", headers={"X-Client-Id": _CLIENT_A}).status_code,
+            self.client.get(f"/api/v1/reports/{saved_id}", headers=self.headers_a).status_code,
             200,
         )
 
     def test_invalid_and_other_client_ids_cannot_access_saved_report(self) -> None:
         saved_id = self.client.post(
             "/api/v1/analyze/url",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=self.headers_a,
             json={"url": "https://wikipedia.org"},
         ).json()["report_id"]
 
         for bad_header in ("not-a-uuid", "   ", "12345"):
             with self.subTest(bad_header=bad_header):
                 headers = {"X-Client-Id": bad_header}
-                self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 422)
-                self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 422)
-                self.assertEqual(self.client.delete(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 422)
+                self.assertEqual(self.client.get("/api/v1/reports", headers=headers).status_code, 401)
+                self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 401)
+                self.assertEqual(self.client.delete(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 401)
 
         for other_id in ("00000000-0000-0000-0000-000000000000", str(uuid.uuid1()), _CLIENT_B):
             with self.subTest(other_id=other_id):
-                headers = {"X-Client-Id": other_id}
+                headers = mint_bearer_headers(self.sess_repo, other_id)
                 self.assertEqual(self.client.get("/api/v1/reports", headers=headers).json()["total"], 0)
                 self.assertEqual(self.client.get(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 404)
                 self.assertEqual(self.client.delete(f"/api/v1/reports/{saved_id}", headers=headers).status_code, 404)
 
         self.assertEqual(
-            self.client.get(f"/api/v1/reports/{saved_id}", headers={"X-Client-Id": _CLIENT_A}).status_code,
+            self.client.get(f"/api/v1/reports/{saved_id}", headers=self.headers_a).status_code,
             200,
         )
 
@@ -546,7 +546,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         return rid
 
     def test_summary_average_risk_score_empty_and_all_null(self) -> None:
-        headers = {"X-Client-Id": _CLIENT_A}
+        headers = self.headers_a
         empty = self.client.get("/api/v1/reports/summary", headers=headers)
         self.assertEqual(empty.status_code, 200)
         body = empty.json()
@@ -580,7 +580,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         # Client B score must never affect Client A.
         self._save_raw_report(client_scope=_CLIENT_B, analysis_type=AnalysisType.MESSAGE, risk_level=RiskLevel.LOW, risk_score=5)
 
-        summary_a = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        summary_a = self.client.get("/api/v1/reports/summary", headers=self.headers_a).json()
         self.assertEqual(summary_a["total_reports"], 5)
         self.assertEqual(summary_a["average_risk_score"], 72.5)
         self.assertEqual(summary_a["by_type"], {"message": 1, "screenshot": 2, "url": 2})
@@ -591,13 +591,13 @@ class TestReportsApiAndIsolation(unittest.TestCase):
         # Optional analysis_type filter applies consistently to average and counts.
         url_only = self.client.get(
             "/api/v1/reports/summary?analysis_type=url",
-            headers={"X-Client-Id": _CLIENT_A},
+            headers=self.headers_a,
         ).json()
         self.assertEqual(url_only["total_reports"], 2)
         self.assertEqual(url_only["average_risk_score"], 50.0)
         self.assertEqual(url_only["by_type"], {"message": 0, "screenshot": 0, "url": 2})
 
-        summary_b = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_B}).json()
+        summary_b = self.client.get("/api/v1/reports/summary", headers=self.headers_b).json()
         self.assertEqual(summary_b["total_reports"], 1)
         self.assertEqual(summary_b["average_risk_score"], 5.0)
 
@@ -619,7 +619,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
                 risk_score=100,
                 age_minutes=100 + i,
             )
-        summary = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        summary = self.client.get("/api/v1/reports/summary", headers=self.headers_a).json()
         self.assertEqual(summary["total_reports"], 60)
         self.assertEqual(summary["average_risk_score"], 25.0)
 
@@ -632,7 +632,7 @@ class TestReportsApiAndIsolation(unittest.TestCase):
                 risk_level=RiskLevel.MEDIUM,
                 risk_score=s,
             )
-        rounded = self.client.get("/api/v1/reports/summary", headers={"X-Client-Id": _CLIENT_A}).json()
+        rounded = self.client.get("/api/v1/reports/summary", headers=self.headers_a).json()
         self.assertEqual(rounded["average_risk_score"], 23.3)
 
     def test_postgres_get_summary_computes_scoped_average_and_handles_null(self) -> None:

@@ -55,6 +55,7 @@ def _is_sensitive_no_store_path(path: str) -> bool:
         path == "/api/v1/reports"
         or path.startswith("/api/v1/reports/")
         or path.startswith("/api/v1/analyze/")
+        or path.startswith("/api/v1/auth/")
         or path == "/api/v1/chat"
     )
 
@@ -128,7 +129,7 @@ app.add_middleware(
     allow_origins=get_allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept", "X-Client-Id"],
+    allow_headers=["Content-Type", "Accept", "Authorization", "X-Client-Id"],
 )
 
 app.include_router(api_v1_router)

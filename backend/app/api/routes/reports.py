@@ -13,52 +13,92 @@ from app.models.schemas import (
     ReportSummaryResponse,
     RiskLevel,
 )
+from app.services.auth_service import (
+    AuthConfigurationError,
+    AuthStorageUnavailableError,
+    InvalidTokenError,
+    authenticate_bearer_token,
+)
 from app.services.report_service import (
-    InvalidClientIdError,
     ReportStorageUnavailableError,
     delete_all_client_reports,
     delete_client_report,
     get_client_report,
     get_client_summary,
     list_client_reports,
-    validate_client_id,
 )
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 _STORAGE_UNAVAILABLE_DETAIL = "Report storage is temporarily unavailable. Please try again later."
+_AUTH_UNAVAILABLE_DETAIL = "Authentication service is temporarily unavailable."
 
 
-def optional_client_id(
-    x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
-) -> str | None:
-    """Validate optional X-Client-Id header for non-breaking auto-save on analysis routes."""
-    try:
-        return validate_client_id(x_client_id)
-    except InvalidClientIdError as exc:
+def _parse_bearer_header(authorization: str) -> str:
+    parts = authorization.strip().split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-
-
-def require_client_id(
-    x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
-) -> str:
-    """Require a valid UUID X-Client-Id header for strict per-client report isolation."""
-    try:
-        validated = validate_client_id(x_client_id)
-    except InvalidClientIdError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-    if validated is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="X-Client-Id header (valid UUID) is required to access reports.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization Bearer token is required.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-    return validated
+    return parts[1].strip()
+
+
+async def optional_client_id(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> str | None:
+    """Resolve authenticated installation scope for optional auto-save on analysis routes.
+
+    Legacy X-Client-Id headers are intentionally NOT trusted for authorization or saving.
+    """
+    if authorization is None or not authorization.strip():
+        return None
+    token = _parse_bearer_header(authorization)
+    try:
+        claims = await authenticate_bearer_token(token)
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    except (AuthConfigurationError, AuthStorageUnavailableError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_AUTH_UNAVAILABLE_DETAIL,
+        ) from exc
+    return claims.client_scope
+
+
+async def require_client_id(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> str:
+    """Require a verified Bearer access token for all protected report operations.
+
+    Never trusts client-supplied X-Client-Id headers.
+    """
+    if authorization is None or not authorization.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Provide a valid Authorization Bearer token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = _parse_bearer_header(authorization)
+    try:
+        claims = await authenticate_bearer_token(token)
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    except (AuthConfigurationError, AuthStorageUnavailableError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_AUTH_UNAVAILABLE_DETAIL,
+        ) from exc
+    return claims.client_scope
 
 
 def _validate_report_id(report_id: str) -> str:

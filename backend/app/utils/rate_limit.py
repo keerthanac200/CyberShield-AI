@@ -46,6 +46,7 @@ _DEFAULT_MESSAGE_MAX = 20
 _DEFAULT_SCREENSHOT_MAX = 10
 _DEFAULT_URL_MAX = 60
 _DEFAULT_CHAT_MAX = 20
+_DEFAULT_AUTH_MAX = 15
 _DEFAULT_GENERAL_MAX = 120
 
 # Layer 2 defaults: independent global per-process safety caps (always active).
@@ -53,6 +54,7 @@ _DEFAULT_GLOBAL_MESSAGE_MAX = 120
 _DEFAULT_GLOBAL_SCREENSHOT_MAX = 40
 _DEFAULT_GLOBAL_URL_MAX = 300
 _DEFAULT_GLOBAL_CHAT_MAX = 120
+_DEFAULT_GLOBAL_AUTH_MAX = 60
 _DEFAULT_GLOBAL_GENERAL_MAX = 600
 
 _DEFAULT_MAX_BUCKETS = 5_000
@@ -87,11 +89,13 @@ class RateLimitConfig:
     screenshot_max: int = _DEFAULT_SCREENSHOT_MAX
     url_max: int = _DEFAULT_URL_MAX
     chat_max: int = _DEFAULT_CHAT_MAX
+    auth_max: int = _DEFAULT_AUTH_MAX
     general_max: int = _DEFAULT_GENERAL_MAX
     global_message_max: int = _DEFAULT_GLOBAL_MESSAGE_MAX
     global_screenshot_max: int = _DEFAULT_GLOBAL_SCREENSHOT_MAX
     global_url_max: int = _DEFAULT_GLOBAL_URL_MAX
     global_chat_max: int = _DEFAULT_GLOBAL_CHAT_MAX
+    global_auth_max: int = _DEFAULT_GLOBAL_AUTH_MAX
     global_general_max: int = _DEFAULT_GLOBAL_GENERAL_MAX
     max_buckets: int = _DEFAULT_MAX_BUCKETS
     trusted_proxies: tuple[IPNetwork, ...] = ()
@@ -199,6 +203,12 @@ def load_rate_limit_config() -> RateLimitConfig:
             min_value=_MIN_LIMIT,
             max_value=_MAX_LIMIT,
         ),
+        auth_max=_parse_int_env(
+            "RATE_LIMIT_AUTH_MAX",
+            _DEFAULT_AUTH_MAX,
+            min_value=_MIN_LIMIT,
+            max_value=_MAX_LIMIT,
+        ),
         general_max=_parse_int_env(
             "RATE_LIMIT_GENERAL_MAX",
             _DEFAULT_GENERAL_MAX,
@@ -226,6 +236,12 @@ def load_rate_limit_config() -> RateLimitConfig:
         global_chat_max=_parse_int_env(
             "RATE_LIMIT_GLOBAL_CHAT_MAX",
             _DEFAULT_GLOBAL_CHAT_MAX,
+            min_value=_MIN_LIMIT,
+            max_value=_MAX_GLOBAL_LIMIT,
+        ),
+        global_auth_max=_parse_int_env(
+            "RATE_LIMIT_GLOBAL_AUTH_MAX",
+            _DEFAULT_GLOBAL_AUTH_MAX,
             min_value=_MIN_LIMIT,
             max_value=_MAX_GLOBAL_LIMIT,
         ),
@@ -265,6 +281,8 @@ def _resolve_bucket_spec(method: str, path: str, config: RateLimitConfig) -> _Bu
         return _BucketSpec("analyze_url", config.url_max, config.global_url_max)
     if upper_method == "POST" and path == "/api/v1/chat":
         return _BucketSpec("chat", config.chat_max, config.global_chat_max)
+    if path.startswith("/api/v1/auth/"):
+        return _BucketSpec("auth", config.auth_max, config.global_auth_max)
     return _BucketSpec("general", config.general_max, config.global_general_max)
 
 

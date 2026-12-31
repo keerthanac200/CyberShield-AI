@@ -67,6 +67,9 @@ class TestBaseApp(unittest.TestCase):
             {
                 "/",
                 "/health",
+                "/api/v1/auth/session",
+                "/api/v1/auth/refresh",
+                "/api/v1/auth/logout",
                 "/api/v1/analyze/message",
                 "/api/v1/analyze/screenshot",
                 "/api/v1/analyze/url",
