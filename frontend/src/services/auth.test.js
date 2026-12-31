@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { after, beforeEach, describe, it } from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 // Mock minimal localStorage and sessionStorage before importing authService.
 const storageMap = new Map([
@@ -23,10 +24,36 @@ globalThis.sessionStorage = {
   clear: () => sessionStorageMap.clear(),
 };
 
+// Mock Web Locks API by default (matching modern browser environments) so
+// existing refresh, rotation, reload, and error-handling tests exercise the
+// locked refresh path. Dedicated tests below explicitly remove navigator.locks.
+let defaultLockChain = Promise.resolve();
+const defaultNavigatorLocks = {
+  request: async (_name, _opts, fn) => {
+    const prev = defaultLockChain;
+    let release;
+    defaultLockChain = new Promise((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  },
+};
+
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { locks: defaultNavigatorLocks },
+});
+
 const REFRESH_STORAGE_KEY = 'cybershield_refresh_token';
 
 const {
   clearAuthSession,
+  closeAuthSyncChannel,
   createSession,
   getExistingAccessToken,
   getInstallationId,
@@ -35,6 +62,10 @@ const {
   logout,
   refreshSession,
 } = await import('./authService.js');
+
+after(() => {
+  closeAuthSyncChannel();
+});
 const { apiRequest } = await import('./apiClient.js');
 const {
   analyzeMessage,
@@ -521,6 +552,10 @@ describe('logout race condition protection', () => {
 
   it('prevents an in-flight refreshSession from restoring credentials after logout', async () => {
     let resolveRefresh;
+    let notifyRefreshStarted;
+    const refreshStarted = new Promise((resolve) => {
+      notifyRefreshStarted = resolve;
+    });
     mockFetchImpl = async (url) => {
       if (url.endsWith('/api/v1/auth/session')) {
         return jsonResponse(makeSessionPayload('1', 300), 201);
@@ -528,6 +563,7 @@ describe('logout race condition protection', () => {
       if (url.endsWith('/api/v1/auth/refresh')) {
         return new Promise((resolve) => {
           resolveRefresh = resolve;
+          notifyRefreshStarted();
         });
       }
       if (url.endsWith('/api/v1/auth/logout')) {
@@ -538,6 +574,7 @@ describe('logout race condition protection', () => {
 
     await createSession();
     const pendingRefresh = refreshSession();
+    await refreshStarted;
     await logout();
     resolveRefresh(jsonResponse(makeSessionPayload('stale-refresh', 300)));
 
@@ -548,6 +585,10 @@ describe('logout race condition protection', () => {
 
   it('does not let a stale refresh 401 clear a new session created after logout', async () => {
     let resolveRefresh;
+    let notifyRefreshStarted;
+    const refreshStarted = new Promise((resolve) => {
+      notifyRefreshStarted = resolve;
+    });
     let sessionCount = 0;
     mockFetchImpl = async (url) => {
       if (url.endsWith('/api/v1/auth/session')) {
@@ -557,6 +598,7 @@ describe('logout race condition protection', () => {
       if (url.endsWith('/api/v1/auth/refresh')) {
         return new Promise((resolve) => {
           resolveRefresh = resolve;
+          notifyRefreshStarted();
         });
       }
       if (url.endsWith('/api/v1/auth/logout')) {
@@ -567,6 +609,7 @@ describe('logout race condition protection', () => {
 
     await createSession();
     const staleRefresh = refreshSession();
+    await refreshStarted;
     await logout();
     const newToken = await createSession();
     assert.equal(newToken, 'access-new-2');
@@ -600,6 +643,10 @@ describe('logout race condition protection', () => {
 
   it('does not restore refresh token to sessionStorage when refreshSession resolves after logout', async () => {
     let resolveRefresh;
+    let notifyRefreshStarted;
+    const refreshStarted = new Promise((resolve) => {
+      notifyRefreshStarted = resolve;
+    });
     mockFetchImpl = async (url) => {
       if (url.endsWith('/api/v1/auth/session')) {
         return jsonResponse(makeSessionPayload('1', 300), 201);
@@ -607,6 +654,7 @@ describe('logout race condition protection', () => {
       if (url.endsWith('/api/v1/auth/refresh')) {
         return new Promise((resolve) => {
           resolveRefresh = resolve;
+          notifyRefreshStarted();
         });
       }
       if (url.endsWith('/api/v1/auth/logout')) {
@@ -617,6 +665,7 @@ describe('logout race condition protection', () => {
 
     await createSession();
     const pendingRefresh = refreshSession();
+    await refreshStarted;
     await logout();
     assert.equal(sessionStorageMap.has(REFRESH_STORAGE_KEY), false);
 
@@ -659,66 +708,78 @@ describe('persistent session recovery with sessionStorage', () => {
     sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-persisted');
     const reloadedAuth = await import('./authService.js?reload=1');
 
-    assert.equal(reloadedAuth.hasActiveSession(), true);
-    assert.equal(reloadedAuth.getInstallationId(), null);
+    try {
+      assert.equal(reloadedAuth.hasActiveSession(), true);
+      assert.equal(reloadedAuth.getInstallationId(), null);
 
-    mockFetchImpl = async (url, options) => {
-      if (url.endsWith('/api/v1/auth/refresh')) {
-        assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-persisted' });
-        return jsonResponse(makeSessionPayload('restored', 300), 200);
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    };
+      mockFetchImpl = async (url, options) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-persisted' });
+          return jsonResponse(makeSessionPayload('restored', 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
 
-    const token = await reloadedAuth.getValidAccessToken();
-    assert.equal(token, 'access-restored');
-    assert.equal(reloadedAuth.getInstallationId(), 'inst-restored');
-    assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-restored');
+      const token = await reloadedAuth.getValidAccessToken();
+      assert.equal(token, 'access-restored');
+      assert.equal(reloadedAuth.getInstallationId(), 'inst-restored');
+      assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-restored');
 
-    const sessionCalls = fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session'));
-    assert.equal(sessionCalls.length, 0);
-    reloadedAuth.clearAuthSession();
+      const sessionCalls = fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session'));
+      assert.equal(sessionCalls.length, 0);
+    } finally {
+      reloadedAuth.clearAuthSession();
+      reloadedAuth.closeAuthSyncChannel();
+    }
   });
 
   it('restores session on reload for optional auth without creating a new session', async () => {
     sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-opt-reload');
     const reloadedAuth = await import('./authService.js?reload=2');
 
-    mockFetchImpl = async (url, options) => {
-      if (url.endsWith('/api/v1/auth/refresh')) {
-        assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-opt-reload' });
-        return jsonResponse(makeSessionPayload('opt-restored', 300), 200);
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    };
+    try {
+      mockFetchImpl = async (url, options) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-opt-reload' });
+          return jsonResponse(makeSessionPayload('opt-restored', 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
 
-    const token = await reloadedAuth.getExistingAccessToken();
-    assert.equal(token, 'access-opt-restored');
-    assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-opt-restored');
-    assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length, 0);
-    reloadedAuth.clearAuthSession();
+      const token = await reloadedAuth.getExistingAccessToken();
+      assert.equal(token, 'access-opt-restored');
+      assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-opt-restored');
+      assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length, 0);
+    } finally {
+      reloadedAuth.clearAuthSession();
+      reloadedAuth.closeAuthSyncChannel();
+    }
   });
 
   it('clears stored refresh token on HTTP 403 refresh failure and allows new session creation', async () => {
     sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-revoked-403');
     const reloadedAuth = await import('./authService.js?reload=3');
 
-    mockFetchImpl = async (url) => {
-      if (url.endsWith('/api/v1/auth/refresh')) {
-        return jsonResponse({ detail: 'Forbidden' }, 403);
-      }
-      if (url.endsWith('/api/v1/auth/session')) {
-        return jsonResponse(makeSessionPayload('after-403', 300), 201);
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    };
+    try {
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          return jsonResponse({ detail: 'Forbidden' }, 403);
+        }
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload('after-403', 300), 201);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
 
-    const token = await reloadedAuth.getValidAccessToken();
-    assert.equal(token, 'access-after-403');
-    assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-after-403');
-    assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/refresh')).length, 1);
-    assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length, 1);
-    reloadedAuth.clearAuthSession();
+      const token = await reloadedAuth.getValidAccessToken();
+      assert.equal(token, 'access-after-403');
+      assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-after-403');
+      assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/refresh')).length, 1);
+      assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length, 1);
+    } finally {
+      reloadedAuth.clearAuthSession();
+      reloadedAuth.closeAuthSyncChannel();
+    }
   });
 
   it('preserves stored refresh token on temporary 429, 503, timeout, and network errors without creating a new session', async () => {
@@ -760,20 +821,24 @@ describe('persistent session recovery with sessionStorage', () => {
       const tokenValue = `refresh-temp-${tc.name}`;
       sessionStorageMap.set(REFRESH_STORAGE_KEY, tokenValue);
       const reloadedAuth = await import(`./authService.js?reload=${tc.reloadId}`);
-      mockFetchImpl = tc.impl;
+      try {
+        mockFetchImpl = tc.impl;
 
-      await assert.rejects(() => reloadedAuth.getValidAccessToken(), tc.check);
-      assert.equal(
-        sessionStorageMap.get(REFRESH_STORAGE_KEY),
-        tokenValue,
-        `${tc.name} must preserve stored refresh token`
-      );
-      assert.equal(
-        fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length,
-        0,
-        `${tc.name} must not silently create a new session`
-      );
-      reloadedAuth.clearAuthSession();
+        await assert.rejects(() => reloadedAuth.getValidAccessToken(), tc.check);
+        assert.equal(
+          sessionStorageMap.get(REFRESH_STORAGE_KEY),
+          tokenValue,
+          `${tc.name} must preserve stored refresh token`
+        );
+        assert.equal(
+          fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length,
+          0,
+          `${tc.name} must not silently create a new session`
+        );
+      } finally {
+        reloadedAuth.clearAuthSession();
+        reloadedAuth.closeAuthSyncChannel();
+      }
     }
   });
 });
@@ -796,6 +861,9 @@ describe('duplicate-tab refresh coordination', () => {
       }
       addEventListener(type, fn) {
         if (type === 'message') this.listeners.push(fn);
+      }
+      removeEventListener(type, fn) {
+        this.listeners = this.listeners.filter((l) => l !== fn);
       }
       postMessage(data) {
         broadcastedPayloads.push(data);
@@ -841,12 +909,14 @@ describe('duplicate-tab refresh coordination', () => {
       clear: () => map.clear(),
     });
 
+    let tabA;
+    let tabB;
     try {
       globalThis.sessionStorage = makeStorage(tabAStorage);
-      const tabA = await import('./authService.js?tab=A');
+      tabA = await import('./authService.js?tab=A');
 
       globalThis.sessionStorage = makeStorage(tabBStorage);
-      const tabB = await import('./authService.js?tab=B');
+      tabB = await import('./authService.js?tab=B');
 
       let refreshCalls = 0;
       mockFetchImpl = async (url, options) => {
@@ -880,10 +950,11 @@ describe('duplicate-tab refresh coordination', () => {
       assert.equal(serialized.includes('access-dup-2'), false);
       assert.equal(broadcastedPayloads[0].type, 'token_rotated');
       assert.equal(typeof broadcastedPayloads[0].fingerprint, 'string');
-
-      tabA.clearAuthSession();
-      tabB.clearAuthSession();
     } finally {
+      tabA?.clearAuthSession();
+      tabA?.closeAuthSyncChannel();
+      tabB?.clearAuthSession();
+      tabB?.closeAuthSyncChannel();
       globalThis.BroadcastChannel = originalBroadcastChannel;
       globalThis.sessionStorage = originalSessionStorage;
       if (originalNavigator === undefined) {
@@ -894,6 +965,298 @@ describe('duplicate-tab refresh coordination', () => {
           value: originalNavigator,
         });
       }
+    }
+  });
+});
+
+describe('refresh safety without Web Locks API', () => {
+  it('fails closed without sending unlocked refresh requests or wiping stored token', async () => {
+    const originalNavigator = globalThis.navigator;
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+
+    try {
+      sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-no-lock');
+      const noLockAuth = await import('./authService.js?nolock=1');
+      try {
+        mockFetchImpl = async () => {
+          throw new Error('No fetch request should be sent without Web Locks API');
+        };
+
+        const [r1, r2] = await Promise.allSettled([
+          noLockAuth.refreshSession(),
+          noLockAuth.refreshSession(),
+        ]);
+
+        assert.equal(r1.status, 'rejected');
+        assert.equal(r2.status, 'rejected');
+        assert.equal(r1.reason.code, 'refresh_lock_unavailable');
+        assert.equal(r2.reason.code, 'refresh_lock_unavailable');
+        assert.equal(fetchCalls.length, 0);
+        assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-no-lock');
+
+        // getValidAccessToken must NOT silently create a new session.
+        await assert.rejects(
+          () => noLockAuth.getValidAccessToken(),
+          (err) => err.code === 'refresh_lock_unavailable'
+        );
+        assert.equal(fetchCalls.length, 0);
+        assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-no-lock');
+      } finally {
+        noLockAuth.clearAuthSession();
+        noLockAuth.closeAuthSyncChannel();
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originalNavigator,
+      });
+    }
+  });
+
+  it('returns still-valid in-memory access token if expiring soon and Web Locks is unavailable', async () => {
+    const originalNavigator = globalThis.navigator;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('exp-nolock', 10), 201);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await createSession();
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+
+    try {
+      const token = await getValidAccessToken();
+      assert.equal(token, 'access-exp-nolock');
+      assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-exp-nolock');
+      const refreshCalls = fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/refresh'));
+      assert.equal(refreshCalls.length, 0);
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originalNavigator,
+      });
+    }
+  });
+
+  it('prevents two independent duplicated tabs from sending refresh requests when Web Locks API is unavailable', async () => {
+    const authModuleUrl = new URL('./authService.js', import.meta.url).href;
+    const channelName = 'cybershield_auth_sync';
+    const observedBroadcasts = [];
+    const observerChannel =
+      typeof globalThis.BroadcastChannel === 'function'
+        ? new globalThis.BroadcastChannel(channelName)
+        : null;
+    const onBroadcast = (event) => observedBroadcasts.push(event.data);
+    observerChannel?.addEventListener?.('message', onBroadcast);
+
+    // Run each simulated tab in its own Node.js Worker so each tab has a
+    // genuinely separate globalThis, sessionStorage, navigator, and module graph.
+    const workerScript = `
+      import { parentPort, workerData } from 'node:worker_threads';
+
+      const storageMap = new Map([[workerData.storageKey, workerData.initialToken]]);
+      globalThis.sessionStorage = {
+        getItem: (key) => storageMap.get(key) ?? null,
+        setItem: (key, value) => storageMap.set(key, String(value)),
+        removeItem: (key) => storageMap.delete(key),
+        clear: () => storageMap.clear(),
+      };
+      globalThis.localStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+        clear: () => {},
+      };
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {},
+      });
+
+      const fetchUrls = [];
+      globalThis.fetch = async (url) => {
+        fetchUrls.push(String(url));
+        throw new Error('No fetch request should be sent without Web Locks API');
+      };
+
+      const auth = await import(workerData.authModuleUrl);
+
+      parentPort.on('message', async (msg) => {
+        if (msg !== 'go') return;
+        let outcome;
+        try {
+          await auth.refreshSession();
+          outcome = { status: 'fulfilled' };
+        } catch (err) {
+          outcome = { status: 'rejected', code: err?.code ?? null, message: err?.message ?? '' };
+        }
+
+        const storedTokenAfter = storageMap.get(workerData.storageKey) ?? null;
+        const refreshCalls = fetchUrls.filter((u) => u.endsWith('/api/v1/auth/refresh')).length;
+
+        try {
+          auth.clearAuthSession();
+          auth.closeAuthSyncChannel();
+        } finally {
+          parentPort.postMessage({
+            tab: workerData.tab,
+            outcome,
+            fetchCount: fetchUrls.length,
+            refreshCalls,
+            storedTokenAfter,
+          });
+        }
+      });
+
+      parentPort.postMessage({ ready: true, tab: workerData.tab });
+    `;
+
+    const workers = [];
+    const spawnTab = (tabName) =>
+      new Promise((resolveReady, rejectReady) => {
+        const worker = new Worker(workerScript, {
+          eval: true,
+          workerData: {
+            tab: tabName,
+            authModuleUrl,
+            storageKey: REFRESH_STORAGE_KEY,
+            initialToken: 'refresh-dup-nolock',
+          },
+        });
+        workers.push(worker);
+
+        let settledReady = false;
+        let settledResult = false;
+        let resolveResult;
+        let rejectResult;
+
+        const resultPromise = new Promise((resolve, reject) => {
+          resolveResult = resolve;
+          rejectResult = reject;
+        });
+
+        const fail = (err) => {
+          if (!settledReady) {
+            settledReady = true;
+            rejectReady(err);
+          }
+          if (!settledResult) {
+            settledResult = true;
+            rejectResult(err);
+          }
+        };
+
+        worker.on('message', (msg) => {
+          if (msg?.ready) {
+            if (!settledReady) {
+              settledReady = true;
+              resolveReady({ worker, resultPromise });
+            }
+          } else if (!settledResult) {
+            settledResult = true;
+            resolveResult(msg);
+          }
+        });
+
+        worker.on('error', (err) => {
+          fail(err);
+        });
+
+        worker.on('exit', (code) => {
+          if (!settledResult) {
+            fail(
+              new Error(
+                `Worker tab ${tabName} exited unexpectedly before reporting result (exit code ${code})`
+              )
+            );
+          }
+        });
+      });
+
+    try {
+      const [tabA, tabB] = await Promise.all([spawnTab('A'), spawnTab('B')]);
+
+      // Start both tabs' refreshSession() calls concurrently.
+      tabA.worker.postMessage('go');
+      tabB.worker.postMessage('go');
+
+      const [resA, resB] = await Promise.all([tabA.resultPromise, tabB.resultPromise]);
+
+      for (const res of [resA, resB]) {
+        assert.equal(res.outcome.status, 'rejected', `Tab ${res.tab} must reject`);
+        assert.equal(
+          res.outcome.code,
+          'refresh_lock_unavailable',
+          `Tab ${res.tab} must reject with refresh_lock_unavailable`
+        );
+        assert.equal(res.refreshCalls, 0, `Tab ${res.tab} must send zero refresh requests`);
+        assert.equal(res.fetchCount, 0, `Tab ${res.tab} must send zero fetch requests`);
+        assert.equal(
+          res.storedTokenAfter,
+          'refresh-dup-nolock',
+          `Tab ${res.tab} must preserve its own stored refresh token`
+        );
+      }
+
+      // Neither worker performed a refresh, so zero broadcasts should occur.
+      assert.equal(observedBroadcasts.length, 0);
+      // No raw refresh token may be broadcast across threads/tabs.
+      const serialized = JSON.stringify(observedBroadcasts);
+      assert.equal(serialized.includes('refresh-dup-nolock'), false);
+    } finally {
+      observerChannel?.removeEventListener?.('message', onBroadcast);
+      observerChannel?.close?.();
+      await Promise.allSettled(workers.map((w) => w.terminate()));
+    }
+  });
+});
+
+describe('BroadcastChannel cleanup', () => {
+  it('closes the module-level BroadcastChannel, detaches its listener, and is idempotent', async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    let closeCount = 0;
+    let addedCount = 0;
+    let removedCount = 0;
+    let unrefCalled = false;
+
+    class TrackedBroadcastChannel {
+      addEventListener() {
+        addedCount += 1;
+      }
+      removeEventListener() {
+        removedCount += 1;
+      }
+      postMessage() {}
+      unref() {
+        unrefCalled = true;
+      }
+      close() {
+        closeCount += 1;
+      }
+    }
+
+    globalThis.BroadcastChannel = TrackedBroadcastChannel;
+    try {
+      const trackedAuth = await import('./authService.js?cleanup=1');
+      assert.equal(addedCount, 1);
+      assert.equal(unrefCalled, true);
+
+      trackedAuth.closeAuthSyncChannel();
+      trackedAuth.closeAuthSyncChannel();
+
+      assert.equal(removedCount, 1);
+      assert.equal(closeCount, 1);
+      trackedAuth.clearAuthSession();
+    } finally {
+      globalThis.BroadcastChannel = originalBroadcastChannel;
     }
   });
 });

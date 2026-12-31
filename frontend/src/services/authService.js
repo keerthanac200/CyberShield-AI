@@ -20,6 +20,7 @@ let sessionGeneration = 0;
 let sessionPromise = null;
 let refreshPromise = null;
 let syncChannel = null;
+let syncChannelMessageHandler = null;
 
 // Tracks non-reversible fingerprints of refresh tokens already rotated by
 // another same-origin tab (e.g., a duplicated tab sharing cloned sessionStorage).
@@ -99,7 +100,7 @@ function initAuthSyncChannel() {
 
   try {
     const channel = new globalThis.BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
-    channel.addEventListener?.('message', (event) => {
+    const handleMessage = (event) => {
       const payload = event?.data;
       if (
         payload &&
@@ -108,10 +109,40 @@ function initAuthSyncChannel() {
       ) {
         recordRotatedFingerprint(payload.fingerprint);
       }
-    });
+    };
+    channel.addEventListener?.('message', handleMessage);
+    // In Node.js, unref prevents a module-level BroadcastChannel from keeping
+    // the event loop alive. No-op in browsers.
+    if (typeof channel.unref === 'function') {
+      channel.unref();
+    }
+    syncChannelMessageHandler = handleMessage;
     return channel;
   } catch {
+    syncChannelMessageHandler = null;
     return null;
+  }
+}
+
+/**
+ * Deterministically close the module-level BroadcastChannel and detach its
+ * message listener (used for test teardown and environment cleanup).
+ */
+export function closeAuthSyncChannel() {
+  const channel = syncChannel;
+  const handler = syncChannelMessageHandler;
+  syncChannel = null;
+  syncChannelMessageHandler = null;
+
+  if (!channel) return;
+
+  try {
+    if (handler) {
+      channel.removeEventListener?.('message', handler);
+    }
+    channel.close?.();
+  } catch {
+    // Ignore close errors in restricted environments.
   }
 }
 
@@ -130,15 +161,27 @@ function notifyTokenRotated(consumedRefreshToken) {
   }
 }
 
+function createRefreshLockUnavailableError() {
+  const error = new Error(
+    'Unable to safely refresh session because the Web Locks API is unavailable in this browser environment.'
+  );
+  error.code = 'refresh_lock_unavailable';
+  return error;
+}
+
 async function runWithRefreshLock(fn) {
-  if (typeof globalThis.navigator?.locks?.request === 'function') {
-    return globalThis.navigator.locks.request(
-      REFRESH_LOCK_NAME,
-      { mode: 'exclusive' },
-      fn
-    );
+  if (typeof globalThis.navigator?.locks?.request !== 'function') {
+    // Fail closed rather than running an unlocked refresh that could allow
+    // duplicate tabs to replay the same rotating refresh token concurrently
+    // and trigger backend token-family revocation.
+    throw createRefreshLockUnavailableError();
   }
-  return fn();
+
+  return globalThis.navigator.locks.request(
+    REFRESH_LOCK_NAME,
+    { mode: 'exclusive' },
+    fn
+  );
 }
 
 removeLegacyClientId();
