@@ -4,6 +4,10 @@ import { DEFAULT_API_BASE_URL } from './apiConstants.js';
 const REFRESH_BUFFER_MS = 30_000;
 const AUTH_TIMEOUT_MS = 15_000;
 const LEGACY_CLIENT_ID_KEY = 'cybershield_client_id';
+const REFRESH_TOKEN_STORAGE_KEY = 'cybershield_refresh_token';
+const REFRESH_LOCK_NAME = 'cybershield_auth_refresh';
+const AUTH_SYNC_CHANNEL_NAME = 'cybershield_auth_sync';
+const MAX_TRACKED_ROTATED_FINGERPRINTS = 20;
 
 let session = {
   installationId: null,
@@ -15,6 +19,38 @@ let session = {
 let sessionGeneration = 0;
 let sessionPromise = null;
 let refreshPromise = null;
+let syncChannel = null;
+
+// Tracks non-reversible fingerprints of refresh tokens already rotated by
+// another same-origin tab (e.g., a duplicated tab sharing cloned sessionStorage).
+const rotatedTokenFingerprints = new Set();
+
+function readStoredRefreshToken() {
+  try {
+    const value = globalThis.sessionStorage?.getItem(REFRESH_TOKEN_STORAGE_KEY);
+    return typeof value === 'string' && value.trim() ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredRefreshToken(token) {
+  try {
+    if (typeof token === 'string' && token.trim()) {
+      globalThis.sessionStorage?.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+    }
+  } catch {
+    // Ignore storage access errors in private/restricted environments.
+  }
+}
+
+function removeStoredRefreshToken() {
+  try {
+    globalThis.sessionStorage?.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in private/restricted environments.
+  }
+}
 
 function removeLegacyClientId() {
   try {
@@ -24,7 +60,96 @@ function removeLegacyClientId() {
   }
 }
 
+/**
+ * Compute a lightweight non-reversible fingerprint of a refresh token so
+ * duplicate-tab notifications never broadcast or persist raw credentials.
+ */
+function fingerprintToken(token) {
+  let h1 = 0xdeadbeef ^ token.length;
+  let h2 = 0x41c6ce57 ^ token.length;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0)
+    .toString(16)
+    .padStart(8, '0')}`;
+}
+
+function recordRotatedFingerprint(fingerprint) {
+  if (typeof fingerprint !== 'string' || !fingerprint) return;
+  rotatedTokenFingerprints.add(fingerprint);
+  while (rotatedTokenFingerprints.size > MAX_TRACKED_ROTATED_FINGERPRINTS) {
+    const oldest = rotatedTokenFingerprints.values().next().value;
+    rotatedTokenFingerprints.delete(oldest);
+  }
+}
+
+function initAuthSyncChannel() {
+  if (typeof globalThis.BroadcastChannel !== 'function') {
+    return null;
+  }
+
+  try {
+    const channel = new globalThis.BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+    channel.addEventListener?.('message', (event) => {
+      const payload = event?.data;
+      if (
+        payload &&
+        payload.type === 'token_rotated' &&
+        typeof payload.fingerprint === 'string'
+      ) {
+        recordRotatedFingerprint(payload.fingerprint);
+      }
+    });
+    return channel;
+  } catch {
+    return null;
+  }
+}
+
+function notifyTokenRotated(consumedRefreshToken) {
+  if (!syncChannel || typeof consumedRefreshToken !== 'string' || !consumedRefreshToken) {
+    return;
+  }
+
+  try {
+    syncChannel.postMessage({
+      type: 'token_rotated',
+      fingerprint: fingerprintToken(consumedRefreshToken),
+    });
+  } catch {
+    // Ignore BroadcastChannel errors in restricted environments.
+  }
+}
+
+async function runWithRefreshLock(fn) {
+  if (typeof globalThis.navigator?.locks?.request === 'function') {
+    return globalThis.navigator.locks.request(
+      REFRESH_LOCK_NAME,
+      { mode: 'exclusive' },
+      fn
+    );
+  }
+  return fn();
+}
+
 removeLegacyClientId();
+syncChannel = initAuthSyncChannel();
+
+// Hydrate only the rotating refresh token on page reload.
+// The access token always remains strictly in JavaScript memory.
+const initialStoredRefreshToken = readStoredRefreshToken();
+if (initialStoredRefreshToken) {
+  session.refreshToken = initialStoredRefreshToken;
+}
 
 function getAuthUrl(path) {
   const configured = import.meta.env?.VITE_API_BASE_URL;
@@ -44,6 +169,7 @@ function clearSession() {
     refreshToken: null,
     accessExpiresAt: 0,
   };
+  removeStoredRefreshToken();
 }
 
 function invalidateSession() {
@@ -156,6 +282,8 @@ function saveSession(data, expectedGeneration) {
     accessExpiresAt: Date.now() + data.expires_in * 1000,
   };
 
+  writeStoredRefreshToken(data.refresh_token);
+
   return session.accessToken;
 }
 
@@ -213,8 +341,36 @@ export async function refreshSession(options = {}) {
 
   const generation = sessionGeneration;
   const currentRefreshToken = session.refreshToken;
+  const currentFingerprint = fingerprintToken(currentRefreshToken);
 
-  const currentPromise = (async () => {
+  const currentPromise = runWithRefreshLock(async () => {
+    if (generation !== sessionGeneration) {
+      throw createSessionInvalidatedError();
+    }
+
+    if (
+      failedAccessToken &&
+      session.accessToken &&
+      session.accessToken !== failedAccessToken &&
+      session.accessExpiresAt > Date.now()
+    ) {
+      return session.accessToken;
+    }
+
+    // If another same-origin tab (e.g., a duplicated tab) already rotated this
+    // exact refresh token while we waited for the lock, do not replay it to the
+    // backend or we risk triggering refresh-token reuse revocation.
+    if (rotatedTokenFingerprints.has(currentFingerprint)) {
+      if (session.refreshToken === currentRefreshToken) {
+        clearSession();
+      }
+      const error = new Error(
+        'Refresh token was already rotated by another tab.'
+      );
+      error.code = 'stale_refresh_token';
+      throw error;
+    }
+
     try {
       const data = await authRequest('/api/v1/auth/refresh', {
         method: 'POST',
@@ -226,7 +382,9 @@ export async function refreshSession(options = {}) {
         }),
       });
 
-      return saveSession(data, generation);
+      const accessToken = saveSession(data, generation);
+      notifyTokenRotated(currentRefreshToken);
+      return accessToken;
     } catch (error) {
       if (
         generation === sessionGeneration &&
@@ -237,7 +395,7 @@ export async function refreshSession(options = {}) {
 
       throw error;
     }
-  })();
+  });
 
   refreshPromise = currentPromise;
 
@@ -251,7 +409,24 @@ export async function refreshSession(options = {}) {
 }
 
 export async function getValidAccessToken() {
+  const generation = sessionGeneration;
+
   if (!session.accessToken) {
+    if (session.refreshToken) {
+      try {
+        return await refreshSession();
+      } catch (error) {
+        if (
+          generation === sessionGeneration &&
+          (error?.status === 401 ||
+            error?.status === 403 ||
+            error?.code === 'stale_refresh_token')
+        ) {
+          return createSession();
+        }
+        throw error;
+      }
+    }
     return createSession();
   }
 
@@ -270,6 +445,15 @@ export async function getValidAccessToken() {
       session.accessExpiresAt > Date.now()
     ) {
       return session.accessToken;
+    }
+
+    if (
+      generation === sessionGeneration &&
+      (error?.status === 401 ||
+        error?.status === 403 ||
+        error?.code === 'stale_refresh_token')
+    ) {
+      return createSession();
     }
 
     throw error;
