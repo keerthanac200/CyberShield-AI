@@ -35,10 +35,6 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Prepare output directories
-        run: |
-          mkdir -p "${OUT_DIR}" "${ROOTFS_DIR}"
-
       - name: 'Checkout exact Run #5 commit'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -55,6 +51,13 @@ jobs:
             echo "ERROR: Checked-out commit (${ACTUAL_COMMIT}) does not match expected commit (${EXPECTED_COMMIT})." >&2
             exit 1
           fi
+
+      - name: Prepare output directories
+        run: |
+          set -euo pipefail
+          mkdir -p "${OUT_DIR}" "${ROOTFS_DIR}"
+          test -d "${OUT_DIR}"
+          test -d "${ROOTFS_DIR}"
 
       - name: 'Acquire image (prefer exact Run #5 image, fallback to rebuild aa4b04e)'
         env:
