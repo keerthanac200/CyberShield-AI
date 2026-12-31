@@ -731,7 +731,19 @@ def _evaluate_heuristics(features: _ParsedUrlFeatures) -> _HeuristicResult:
         else:
             score += 35
             add_suspicious("Uses a raw IP address instead of a registered domain name")
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+        check_ip = (
+            ip_obj.ipv4_mapped
+            if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None
+            else ip_obj
+        )
+        if (
+            check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_reserved
+            or check_ip.is_unspecified
+            or check_ip.is_multicast
+        ):
             score += 20
             add_suspicious("Points to a private, loopback, or local network IP address")
         _dedupe_add(recommendations, "Legitimate banks and public services rarely ask you to sign in via an IP address.")

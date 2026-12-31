@@ -2,11 +2,13 @@
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -57,6 +59,47 @@ def _is_sensitive_no_store_path(path: str) -> bool:
     )
 
 
+def _is_api_json_path(path: str) -> bool:
+    """Return True for JSON API endpoints where strict CSP cannot affect docs UI."""
+    return path == "/" or path == "/health" or path.startswith("/api/v1/")
+
+
+def _is_hsts_enabled() -> bool:
+    raw = os.getenv("HSTS_ENABLED", "true").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
+def _is_https_request(request: Request) -> bool:
+    """Return True when the request arrived over HTTPS directly or via proxy header."""
+    if request.url.scheme == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    first_proto = forwarded_proto.split(",", 1)[0].strip().lower()
+    return first_proto == "https"
+
+
+def _apply_security_headers(request: Request, response) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    )
+    if _is_api_json_path(request.url.path):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        )
+    if _is_hsts_enabled() and _is_https_request(request):
+        # Intentionally omit includeSubDomains and preload until every subdomain is verified HTTPS.
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if _is_sensitive_no_store_path(request.url.path):
+        response.headers["Cache-Control"] = "no-store"
+
+
 # Registered before add_security_headers and CORSMiddleware so 413 responses
 # inherit CORS headers, baseline security headers, and Cache-Control: no-store.
 app.add_middleware(MaxJsonBodySizeMiddleware)
@@ -76,11 +119,7 @@ async def add_security_headers(request: Request, call_next):
         )
     else:
         response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
-    if _is_sensitive_no_store_path(request.url.path):
-        response.headers["Cache-Control"] = "no-store"
+    _apply_security_headers(request, response)
     return response
 
 
@@ -95,6 +134,28 @@ app.add_middleware(
 app.include_router(api_v1_router)
 
 
+@app.exception_handler(RequestValidationError)
+async def safe_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Return 422 validation errors without echoing raw user input values or secrets."""
+    sanitized_errors = [
+        {
+            "type": str(err.get("type", "value_error")),
+            "loc": list(err.get("loc", ())),
+            "msg": str(err.get("msg", "Invalid input.")),
+        }
+        for err in exc.errors()
+    ]
+    response = JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": sanitized_errors},
+    )
+    _apply_security_headers(request, response)
+    return response
+
+
 @app.exception_handler(Exception)
 async def safe_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Return a safe generic error response without exposing internal details or sensitive paths."""
@@ -106,12 +167,14 @@ async def safe_exception_handler(request: Request, exc: Exception) -> JSONRespon
         route_label,
         type(exc).__name__,
     )
-    return JSONResponse(
+    response = JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "detail": "An internal server error occurred. Please try again later.",
         },
     )
+    _apply_security_headers(request, response)
+    return response
 
 
 @app.get("/", tags=["Status"])
