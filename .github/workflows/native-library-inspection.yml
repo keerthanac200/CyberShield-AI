@@ -155,8 +155,10 @@ jobs:
           fi
 
       - name: Collect read-only OS/package inventory and /etc/resolv.conf
+        continue-on-error: true
         run: |
-          set -u
+          set -euo pipefail
+          set +e
           docker run -i --rm \
             --read-only \
             --network=none \
@@ -186,11 +188,19 @@ jobs:
               print(item)
           PY
           SH
-          echo "02-os-and-pkg-inventory exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+          PROBE_RC=$?
+          set -e
+          echo "02-os-and-pkg-inventory exit=${PROBE_RC}" >> "${OUT_DIR}/00-probe-status.txt"
+          if [ "${PROBE_RC}" -ne 0 ]; then
+            echo "::warning::Probe 02-os-and-pkg-inventory failed with exit code ${PROBE_RC}."
+            exit "${PROBE_RC}"
+          fi
 
       - name: Collect read-only Linux .so inventory
+        continue-on-error: true
         run: |
-          set -u
+          set -euo pipefail
+          set +e
           docker run -i --rm \
             --read-only \
             --network=none \
@@ -213,11 +223,19 @@ jobs:
           echo "=== CPYTHON LIB-DYNLOAD INVENTORY ==="
           find /usr/local/lib/python3.14/lib-dynload -type f -name "*.so*" | sort
           SH
-          echo "03-so-inventory exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+          PROBE_RC=$?
+          set -e
+          echo "03-so-inventory exit=${PROBE_RC}" >> "${OUT_DIR}/00-probe-status.txt"
+          if [ "${PROBE_RC}" -ne 0 ]; then
+            echo "::warning::Probe 03-so-inventory failed with exit code ${PROBE_RC}."
+            exit "${PROBE_RC}"
+          fi
 
       - name: Collect fault-tolerant /proc/self/maps after native dependency imports
+        continue-on-error: true
         run: |
-          set -u
+          set -euo pipefail
+          set +e
           docker run -i --rm \
             --read-only \
             --network=none \
@@ -309,11 +327,19 @@ jobs:
           print("\nNOTE: RapidOCR engine instance was not instantiated (lazy init).")
           PY
           SH
-          echo "04-proc-self-maps exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+          PROBE_RC=$?
+          set -e
+          echo "04-proc-self-maps exit=${PROBE_RC}" >> "${OUT_DIR}/00-probe-status.txt"
+          if [ "${PROBE_RC}" -ne 0 ]; then
+            echo "::warning::Probe 04-proc-self-maps failed with exit code ${PROBE_RC}."
+            exit "${PROBE_RC}"
+          fi
 
       - name: Collect read-only ldd output on target .so files and key CPython modules
+        continue-on-error: true
         run: |
-          set -u
+          set -euo pipefail
+          set +e
           docker run -i --rm \
             --read-only \
             --network=none \
@@ -338,7 +364,13 @@ jobs:
             ldd "${f}" 2>&1 || true
           done
           SH
-          echo "05-ldd-output exit=$?" >> "${OUT_DIR}/00-probe-status.txt"
+          PROBE_RC=$?
+          set -e
+          echo "05-ldd-output exit=${PROBE_RC}" >> "${OUT_DIR}/00-probe-status.txt"
+          if [ "${PROBE_RC}" -ne 0 ]; then
+            echo "::warning::Probe 05-ldd-output failed with exit code ${PROBE_RC}."
+            exit "${PROBE_RC}"
+          fi
 
       - name: Export image rootfs to runner host and run host readelf -d and nm -D (no installs in image)
         run: |
@@ -393,6 +425,7 @@ jobs:
         run: |
           set -euo pipefail
           CHECK_LOG="${OUT_DIR}/01-image-digest-check.txt"
+          STATUS_LOG="${OUT_DIR}/00-probe-status.txt"
           SUMMARY_LOG="${OUT_DIR}/08-evidence-summary.txt"
           get_field() {
             local key="$1"
@@ -406,6 +439,10 @@ jobs:
           EXP_ID="$(get_field expected_run5_image_id)"
           ACT_ID="$(get_field actual_image_id)"
           MATCH="$(get_field digest_match)"
+          PROBE_FAILURES=0
+          if [ -f "${STATUS_LOG}" ]; then
+            PROBE_FAILURES="$(awk '/exit=/ && $2 != "exit=0" {c++} END {print c+0}' "${STATUS_LOG}")"
+          fi
           {
             echo "=== NATIVE LIBRARY INSPECTION EVIDENCE SUMMARY ==="
             echo "evidence_type=${EVIDENCE_TYPE:-unknown}"
@@ -414,6 +451,17 @@ jobs:
             echo "expected_run5_image_id=${EXP_ID:-${EXPECTED_RUN5_IMAGE_ID}}"
             echo "actual_image_id=${ACT_ID:-unavailable}"
             echo "digest_match=${MATCH:-false}"
+            echo "probe_failures=${PROBE_FAILURES}"
+            echo ""
+            echo "=== PROBE STATUS (00-probe-status.txt) ==="
+            if [ -f "${STATUS_LOG}" ]; then
+              cat "${STATUS_LOG}"
+            else
+              echo "MISSING: 00-probe-status.txt was not generated."
+            fi
+            if [ "${PROBE_FAILURES}" -gt 0 ]; then
+              echo "WARNING: ${PROBE_FAILURES} probe(s) exited non-zero; inspect the corresponding output files."
+            fi
             echo ""
             if [ "${EVIDENCE_TYPE:-unknown}" = "exact_run5_image" ]; then
               echo "PROVENANCE: Pulled image ImageID matches expected Trivy Run #5 ImageID."
@@ -435,7 +483,19 @@ jobs:
               echo "- **Expected Run #5 ImageID:** \`${EXP_ID:-${EXPECTED_RUN5_IMAGE_ID}}\`"
               echo "- **Actual ImageID:** \`${ACT_ID:-unavailable}\`"
               echo "- **Digest match:** \`${MATCH:-false}\`"
+              echo "- **Probe failures:** \`${PROBE_FAILURES}\`"
               echo ""
+              if [ -f "${STATUS_LOG}" ]; then
+                echo "### Probe Exit Statuses"
+                echo '```text'
+                cat "${STATUS_LOG}"
+                echo '```'
+                echo ""
+              fi
+              if [ "${PROBE_FAILURES}" -gt 0 ]; then
+                echo "> **WARNING:** \`${PROBE_FAILURES}\` probe(s) failed with a non-zero exit code. Results are incomplete; inspect \`00-probe-status.txt\` and the corresponding probe logs."
+                echo ""
+              fi
               if [ "${EVIDENCE_TYPE:-unknown}" != "exact_run5_image" ]; then
                 echo "> **WARNING:** This is **not** the original Trivy Run #5 image. Do **not** describe these results as exact Run #5 findings."
                 echo ""
