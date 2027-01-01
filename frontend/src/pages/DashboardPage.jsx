@@ -405,7 +405,7 @@ export default function DashboardPage() {
                 {totalReports}
               </p>
             )}
-            <p className="truncate text-[11.5px] text-[#64748B]">
+            <p className="text-[11.5px] leading-snug text-[#64748B]">
               {reportsError
                 ? reportsError.summary
                 : 'Actual count from backend storage'}
@@ -435,7 +435,7 @@ export default function DashboardPage() {
                 <span className="text-xs font-medium text-[#64748B]">/ 100</span>
               </p>
             )}
-            <p className="truncate text-[11.5px] text-[#64748B]">
+            <p className="text-[11.5px] leading-snug text-[#64748B]">
               {summaryError
                 ? 'Could not load report summary'
                 : averageRiskScore === null
@@ -462,7 +462,7 @@ export default function DashboardPage() {
                 {status === 'online' ? 'Operational' : 'Unreachable'}
               </p>
             )}
-            <p className="truncate text-[11.5px] text-[#64748B]">
+            <p className="text-[11.5px] leading-snug text-[#64748B]">
               {status === 'online' && data?.version
                 ? `Backend version v${data.version}`
                 : status === 'checking'
@@ -485,7 +485,7 @@ export default function DashboardPage() {
                 <p className="text-[17px] font-semibold leading-tight text-[#1E2430]">
                   {data.ai_provider_configured ? 'Gemini AI Ready' : 'Rule-Based Mode'}
                 </p>
-                <p className="truncate text-[11.5px] text-[#64748B]">
+                <p className="text-[11.5px] leading-snug text-[#64748B]">
                   OCR: {data.ocr_initialized ? 'Initialized' : 'Loads on first scan'}
                 </p>
               </>
@@ -494,7 +494,7 @@ export default function DashboardPage() {
                 <p className="text-[17px] font-semibold leading-tight text-[#64748B]">
                   Status Unavailable
                 </p>
-                <p className="truncate text-[11.5px] text-[#94A3B8]">
+                <p className="text-[11.5px] leading-snug text-[#94A3B8]">
                   Waiting for backend connection
                 </p>
               </>
