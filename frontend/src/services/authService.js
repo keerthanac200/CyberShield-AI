@@ -178,6 +178,38 @@ function persistRotatedFingerprint(fingerprint) {
   writePersistedRotatedFingerprints(next);
 }
 
+function releaseReservedFingerprint(fingerprint) {
+  if (typeof fingerprint !== 'string' || !fingerprint) return;
+  try {
+    const current = readPersistedRotatedFingerprints();
+    if (!current.includes(fingerprint)) return;
+    writePersistedRotatedFingerprints(
+      current.filter((entry) => entry !== fingerprint)
+    );
+  } catch {
+    // Fail closed if shared storage cannot be updated; never mask the original
+    // HTTP error that triggered the rollback attempt.
+  }
+}
+
+function isConfirmedNonConsumingRefreshError(error) {
+  if (!error) return false;
+
+  // Only HTTP 429 is guaranteed non-consuming: rate-limit middleware rejects
+  // the request before the refresh route executes. Every HTTP 503 is treated
+  // as ambiguous because a DB connection can fail after PostgreSQL commits the
+  // rotation and before FastAPI receives commit confirmation.
+  return error.status === 429;
+}
+
+function isBrowserOffline() {
+  try {
+    return globalThis.navigator?.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
 function initAuthSyncChannel() {
   if (typeof globalThis.BroadcastChannel !== 'function') {
     return null;
@@ -505,12 +537,22 @@ export async function refreshSession(options = {}) {
       throw error;
     }
 
+    // If the browser explicitly reports offline before dispatching fetch, the
+    // request cannot leave the device. Reject without reserving the fingerprint
+    // so retrying after reconnect succeeds cleanly with the same session.
+    if (isBrowserOffline()) {
+      const offlineError = new Error(
+        'Unable to refresh session while offline. Please reconnect and try again.'
+      );
+      offlineError.code = 'network';
+      throw offlineError;
+    }
+
     // Write-ahead reservation: persist the fingerprint in shared localStorage
     // BEFORE consuming the rotating refresh token on the backend. This verifies
     // actual capacity for the new entry and ensures stale tabs see the
     // fingerprint even if the response is lost, times out, fails to parse,
-    // returns HTTP 5xx, or fails post-rotation storage persistence. Never roll
-    // back this reservation after the refresh request has been dispatched.
+    // returns an ambiguous HTTP 5xx, or fails post-rotation storage persistence.
     const reservedFingerprints = [...persistedFingerprints, currentFingerprint];
     writePersistedRotatedFingerprints(reservedFingerprints);
 
@@ -541,11 +583,16 @@ export async function refreshSession(options = {}) {
       notifyTokenRotated(currentRefreshToken);
       return accessToken;
     } catch (error) {
-      if (
-        generation === sessionGeneration &&
-        (error.status === 401 || error.status === 403)
-      ) {
-        clearSession();
+      if (generation === sessionGeneration) {
+        if (error.status === 401 || error.status === 403) {
+          clearSession();
+        } else if (isConfirmedNonConsumingRefreshError(error)) {
+          // Only release the reservation when the backend definitively rejected
+          // the request before the refresh route executed (HTTP 429 rate limit).
+          // Every HTTP 503, timeout, malformed 200, and post-dispatch network
+          // drop remains ambiguous and MUST stay reserved to prevent replay.
+          releaseReservedFingerprint(currentFingerprint);
+        }
       }
 
       throw error;

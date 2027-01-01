@@ -2454,3 +2454,294 @@ describe('BroadcastChannel cleanup', () => {
     }
   });
 });
+
+describe('non-consuming transient refresh failure retry safety', () => {
+  it('retries successfully after HTTP 429 without creating a new installation session', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    let refreshAttempt = 0;
+
+    mockFetchImpl = async (url, options) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('retry429', 300), 201);
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        refreshAttempt += 1;
+        assert.deepEqual(JSON.parse(options.body), { refresh_token: 'refresh-retry429' });
+        if (refreshAttempt === 1) {
+          return jsonResponse({ detail: 'Too many requests. Please wait before trying again.' }, 429);
+        }
+        return jsonResponse({
+          installation_id: 'inst-retry429',
+          access_token: 'access-retry429-rotated',
+          refresh_token: 'refresh-retry429-rotated',
+          token_type: 'Bearer',
+          expires_in: 900,
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await createSession();
+    assert.equal(getInstallationId(), 'inst-retry429');
+
+    await assert.rejects(() => refreshSession(), (err) => err.status === 429);
+    assert.equal(hasActiveSession(), true);
+    assert.equal(
+      storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY),
+      JSON.stringify([]),
+      '429 reservation must be released so the unconsumed token can retry'
+    );
+
+    const rotatedAccess = await refreshSession();
+    assert.equal(rotatedAccess, 'access-retry429-rotated');
+    assert.equal(getInstallationId(), 'inst-retry429');
+    assert.equal(fetchCalls.filter((c) => c.url.endsWith('/api/v1/auth/session')).length, 1);
+    assert.equal(refreshAttempt, 2);
+  });
+
+  it('keeps reservation and blocks replay on backend-style HTTP 503', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    let refreshAttempt = 0;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('retry503', 300), 201);
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        refreshAttempt += 1;
+        return jsonResponse(
+          { detail: 'Authentication service is temporarily unavailable.' },
+          503
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await createSession();
+    await assert.rejects(() => refreshSession(), (err) => err.status === 503);
+    assert.equal(refreshAttempt, 1);
+    assert.equal(
+      JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY) || '[]').length,
+      1,
+      'backend-style 503 is ambiguous and must preserve the reservation'
+    );
+
+    // Subsequent retry MUST fail closed with stale_refresh_token and not hit the backend.
+    await assert.rejects(() => refreshSession(), (err) => err.code === 'stale_refresh_token');
+    assert.equal(refreshAttempt, 1);
+    assert.equal(hasActiveSession(), false);
+  });
+
+  it('keeps reservation and blocks retry on ambiguous proxy/generic HTTP 503', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    let refreshAttempt = 0;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('ambig503', 300), 201);
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        refreshAttempt += 1;
+        return jsonResponse({ detail: 'Service unavailable' }, 503);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await createSession();
+    await assert.rejects(() => refreshSession(), (err) => err.status === 503);
+    assert.equal(refreshAttempt, 1);
+
+    // Retry MUST fail closed with stale_refresh_token because generic 503 is ambiguous.
+    await assert.rejects(() => refreshSession(), (err) => err.code === 'stale_refresh_token');
+    assert.equal(refreshAttempt, 1);
+    assert.equal(hasActiveSession(), false);
+  });
+
+  it('skips reservation and fetch while offline and retries cleanly once online', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const originalOnLineDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
+    let online = false;
+    Object.defineProperty(globalThis.navigator, 'onLine', {
+      configurable: true,
+      get: () => online,
+    });
+
+    try {
+      let refreshAttempt = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload('offline1', 300), 201);
+        }
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          refreshAttempt += 1;
+          return jsonResponse({
+            installation_id: 'inst-offline1',
+            access_token: 'access-offline1-rotated',
+            refresh_token: 'refresh-offline1-rotated',
+            token_type: 'Bearer',
+            expires_in: 900,
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      online = true;
+      await createSession();
+
+      // Drop offline before refresh is dispatched.
+      online = false;
+      await assert.rejects(() => refreshSession(), (err) => err.code === 'network');
+      assert.equal(refreshAttempt, 0);
+      assert.equal(storageMap.has(ROTATED_FINGERPRINTS_STORAGE_KEY), false);
+      assert.equal(hasActiveSession(), true);
+
+      // Reconnect and retry; same session rotates cleanly.
+      online = true;
+      const rotated = await refreshSession();
+      assert.equal(rotated, 'access-offline1-rotated');
+      assert.equal(getInstallationId(), 'inst-offline1');
+      assert.equal(refreshAttempt, 1);
+    } finally {
+      if (originalOnLineDesc) {
+        Object.defineProperty(globalThis.navigator, 'onLine', originalOnLineDesc);
+      } else {
+        delete globalThis.navigator.onLine;
+      }
+    }
+  });
+
+  it('keeps reservation on post-429 logout race and on refresh reuse 401', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    let resolve429;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('race429', 300), 201);
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return new Promise((resolve) => {
+          resolve429 = () => resolve(jsonResponse({ detail: 'Too many requests' }, 429));
+        });
+      }
+      if (url.endsWith('/api/v1/auth/logout')) {
+        return jsonResponse({ success: true }, 200);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await createSession();
+    const pendingRefresh = refreshSession();
+    await new Promise((r) => setTimeout(r, 10));
+    await logout();
+    resolve429();
+
+    await assert.rejects(() => pendingRefresh, (err) => err.status === 429);
+    const afterLogout = JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY) || '[]');
+    assert.equal(afterLogout.length, 1, 'reservation must stay intact after mid-flight logout');
+
+    // Also verify 401 reuse detection preserves reservation and clears session.
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('reuse401', 300), 201);
+      }
+      return jsonResponse(
+        { detail: 'Refresh token reuse detected. Please create a new session.' },
+        401
+      );
+    };
+    await createSession();
+    await assert.rejects(() => refreshSession(), (err) => err.status === 401);
+    assert.equal(hasActiveSession(), false);
+    assert.equal(JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY)).length, 1);
+  });
+
+  it('recovers session after reload on getValidAccessToken when 429 is followed by 200', async () => {
+    const originalSessionStorage = globalThis.sessionStorage;
+    const reloadMap = new Map([[REFRESH_STORAGE_KEY, 'refresh-reload-429']]);
+    globalThis.sessionStorage = {
+      getItem: (k) => (reloadMap.has(k) ? reloadMap.get(k) : null),
+      setItem: (k, v) => reloadMap.set(k, String(v)),
+      removeItem: (k) => reloadMap.delete(k),
+      clear: () => reloadMap.clear(),
+    };
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+
+    let sessionCreates = 0;
+    let refreshCalls = 0;
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        sessionCreates += 1;
+        return jsonResponse(makeSessionPayload('unexpected-new', 300), 201);
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        refreshCalls += 1;
+        if (refreshCalls === 1) {
+          return jsonResponse({ detail: 'Too many requests' }, 429);
+        }
+        return jsonResponse({
+          installation_id: 'install-reload-429',
+          access_token: 'access-reload-429',
+          refresh_token: 'refresh-reload-429-next',
+          token_type: 'Bearer',
+          expires_in: 900,
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const reloaded = await import('./authService.js?retry429reload=1');
+    try {
+      await assert.rejects(() => reloaded.getValidAccessToken(), (err) => err.status === 429);
+      const token = await reloaded.getValidAccessToken();
+      assert.equal(token, 'access-reload-429');
+      assert.equal(reloaded.getInstallationId(), 'install-reload-429');
+      assert.equal(sessionCreates, 0);
+      assert.equal(refreshCalls, 2);
+    } finally {
+      reloaded.clearAuthSession();
+      reloaded.closeAuthSyncChannel();
+      globalThis.sessionStorage = originalSessionStorage;
+    }
+  });
+
+  it('fails closed without masking 429 if releasing reservation fails due to storage error', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const originalSetItem = globalThis.localStorage.setItem;
+    let writeCount = 0;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('releasefail', 300), 201);
+      }
+      return jsonResponse({ detail: 'Too many requests' }, 429);
+    };
+
+    await createSession();
+    globalThis.localStorage.setItem = (k, v) => {
+      if (k === ROTATED_FINGERPRINTS_STORAGE_KEY) {
+        writeCount += 1;
+        if (writeCount === 2) {
+          throw new Error('QuotaExceededError');
+        }
+      }
+      return originalSetItem.call(globalThis.localStorage, k, v);
+    };
+
+    try {
+      await assert.rejects(() => refreshSession(), (err) => err.status === 429);
+    } finally {
+      globalThis.localStorage.setItem = originalSetItem;
+    }
+
+    // Because rollback failed, the reservation remains (fail closed).
+    const persisted = JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY) || '[]');
+    assert.equal(persisted.length, 1);
+  });
+});
