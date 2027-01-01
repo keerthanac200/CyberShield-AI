@@ -8,7 +8,6 @@ const REFRESH_TOKEN_STORAGE_KEY = 'cybershield_refresh_token';
 const ROTATED_FINGERPRINTS_STORAGE_KEY = 'cybershield_rotated_refresh_fingerprints';
 const REFRESH_LOCK_NAME = 'cybershield_auth_refresh';
 const AUTH_SYNC_CHANNEL_NAME = 'cybershield_auth_sync';
-const MAX_TRACKED_ROTATED_FINGERPRINTS = 20;
 
 let session = {
   installationId: null,
@@ -87,12 +86,7 @@ function fingerprintToken(token) {
 
 function recordRotatedFingerprint(fingerprint) {
   if (typeof fingerprint !== 'string' || !fingerprint) return;
-  rotatedTokenFingerprints.delete(fingerprint);
   rotatedTokenFingerprints.add(fingerprint);
-  while (rotatedTokenFingerprints.size > MAX_TRACKED_ROTATED_FINGERPRINTS) {
-    const oldest = rotatedTokenFingerprints.values().next().value;
-    rotatedTokenFingerprints.delete(oldest);
-  }
 }
 
 function createRefreshCoordinationUnavailableError() {
@@ -100,6 +94,14 @@ function createRefreshCoordinationUnavailableError() {
     'Unable to safely refresh session because shared browser storage is unavailable.'
   );
   error.code = 'refresh_storage_unavailable';
+  return error;
+}
+
+function createRefreshHistoryCorruptedError() {
+  const error = new Error(
+    'Unable to safely refresh session because rotated refresh-token history is corrupted.'
+  );
+  error.code = 'refresh_history_corrupted';
   return error;
 }
 
@@ -129,36 +131,39 @@ function readPersistedRotatedFingerprints() {
     throw createRefreshCoordinationUnavailableError();
   }
 
-  if (raw === null || raw === undefined || raw === '') {
+  if (raw === null || raw === undefined) {
     return [];
   }
 
+  let parsed;
   try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    const deduped = [];
-    const seen = new Set();
-    for (const entry of parsed) {
-      if (typeof entry === 'string' && entry.length > 0 && !seen.has(entry)) {
-        seen.add(entry);
-        deduped.push(entry);
-      }
-    }
-    return deduped.slice(-MAX_TRACKED_ROTATED_FINGERPRINTS);
+    parsed = JSON.parse(raw);
   } catch {
-    // Treat corrupt JSON safely as empty; writability is verified below
-    // before any refresh request is sent.
-    return [];
+    throw createRefreshHistoryCorruptedError();
   }
+
+  if (!Array.isArray(parsed)) {
+    throw createRefreshHistoryCorruptedError();
+  }
+
+  const deduped = [];
+  const seen = new Set();
+  for (const entry of parsed) {
+    if (typeof entry !== 'string' || entry.trim().length === 0) {
+      throw createRefreshHistoryCorruptedError();
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      deduped.push(entry);
+    }
+  }
+  return deduped;
 }
 
 function writePersistedRotatedFingerprints(fingerprints) {
   const storage = getSharedLocalStorage();
-  const bounded = fingerprints.slice(-MAX_TRACKED_ROTATED_FINGERPRINTS);
   try {
-    storage.setItem(ROTATED_FINGERPRINTS_STORAGE_KEY, JSON.stringify(bounded));
+    storage.setItem(ROTATED_FINGERPRINTS_STORAGE_KEY, JSON.stringify(fingerprints));
   } catch {
     throw createRefreshCoordinationUnavailableError();
   }
@@ -166,9 +171,11 @@ function writePersistedRotatedFingerprints(fingerprints) {
 
 function persistRotatedFingerprint(fingerprint) {
   if (typeof fingerprint !== 'string' || !fingerprint) return;
-  const current = readPersistedRotatedFingerprints().filter((fp) => fp !== fingerprint);
-  current.push(fingerprint);
-  writePersistedRotatedFingerprints(current);
+  const current = readPersistedRotatedFingerprints();
+  const next = current.includes(fingerprint)
+    ? current
+    : [...current, fingerprint];
+  writePersistedRotatedFingerprints(next);
 }
 
 function initAuthSyncChannel() {
@@ -504,10 +511,7 @@ export async function refreshSession(options = {}) {
     // fingerprint even if the response is lost, times out, fails to parse,
     // returns HTTP 5xx, or fails post-rotation storage persistence. Never roll
     // back this reservation after the refresh request has been dispatched.
-    const reservedFingerprints = persistedFingerprints.filter(
-      (fp) => fp !== currentFingerprint
-    );
-    reservedFingerprints.push(currentFingerprint);
+    const reservedFingerprints = [...persistedFingerprints, currentFingerprint];
     writePersistedRotatedFingerprints(reservedFingerprints);
 
     try {

@@ -1267,31 +1267,439 @@ describe('duplicate-tab refresh coordination', () => {
     }
   });
 
-  it('recovers cleanly from corrupt localStorage fingerprint data and persists rotated fingerprint', async () => {
-    storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, '{not-valid-json');
-    sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-corrupt-1');
-    const mod = await import('./authService.js?corrupt=1');
+  it('fails closed on corrupted localStorage fingerprint history without resetting it or sending a refresh request', async () => {
+    const corruptPayloads = [
+      { name: 'invalid-json', value: '{not-valid-json' },
+      { name: 'empty-string', value: '' },
+      { name: 'object-json', value: '{"fp":"abc"}' },
+      { name: 'null-json', value: 'null' },
+      { name: 'number-json', value: '42' },
+      { name: 'string-json', value: '"abc"' },
+      { name: 'array-with-non-string', value: '["valid-fp", 123]' },
+      { name: 'array-with-empty-string', value: '["valid-fp", ""]' },
+      { name: 'array-with-blank-string', value: '["valid-fp", "   "]' },
+    ];
 
+    for (const tc of corruptPayloads) {
+      fetchCalls = [];
+      storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, tc.value);
+      const tokenValue = `refresh-corrupt-${tc.name}`;
+      sessionStorageMap.set(REFRESH_STORAGE_KEY, tokenValue);
+      const mod = await import(`./authService.js?corrupt=${tc.name}`);
+
+      try {
+        mockFetchImpl = async () => {
+          throw new Error(`Refresh must not be sent when history is ${tc.name}`);
+        };
+
+        await assert.rejects(
+          () => mod.refreshSession(),
+          (err) => err.code === 'refresh_history_corrupted',
+          `${tc.name} must fail closed with refresh_history_corrupted`
+        );
+        await assert.rejects(
+          () => mod.getValidAccessToken(),
+          (err) => err.code === 'refresh_history_corrupted',
+          `${tc.name} getValidAccessToken must not silently create a new session`
+        );
+        assert.equal(fetchCalls.length, 0, `${tc.name} must send zero fetch requests`);
+        assert.equal(
+          storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY),
+          tc.value,
+          `${tc.name} must not silently reset or overwrite corrupted history`
+        );
+        assert.equal(
+          sessionStorageMap.get(REFRESH_STORAGE_KEY),
+          tokenValue,
+          `${tc.name} must preserve stored refresh token`
+        );
+      } finally {
+        mod.clearAuthSession();
+        mod.closeAuthSyncChannel();
+      }
+    }
+  });
+
+  it('blocks an old inactive tab from replaying its original token after more than 20 rotations', async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalNavigator = globalThis.navigator;
+    const originalSessionStorage = globalThis.sessionStorage;
+    const originalLocalStorage = globalThis.localStorage;
+
+    const makeStorage = (map) => ({
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+      clear: () => map.clear(),
+    });
+
+    const sharedLocalMap = new Map();
+    const tabAStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-old-tab-0']]);
+    const tabBStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-old-tab-0']]);
+    const ROTATION_COUNT = 25;
+
+    let lockChain = Promise.resolve();
+    globalThis.BroadcastChannel = undefined;
+    globalThis.localStorage = makeStorage(sharedLocalMap);
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: async (_name, _opts, fn) => {
+            const prev = lockChain;
+            let release;
+            lockChain = new Promise((resolve) => {
+              release = resolve;
+            });
+            await prev;
+            try {
+              return await fn();
+            } finally {
+              release();
+            }
+          },
+        },
+      },
+    });
+
+    let tabA;
+    let tabB;
     try {
-      mockFetchImpl = async (url) => {
+      globalThis.sessionStorage = makeStorage(tabAStorage);
+      tabA = await import('./authService.js?oldtab=A');
+
+      // Tab B is initialized with the same original token and stays inactive.
+      globalThis.sessionStorage = makeStorage(tabBStorage);
+      tabB = await import('./authService.js?oldtab=B');
+
+      const consumedTokens = new Set();
+      let familyRevoked = false;
+      let refreshCalls = 0;
+
+      mockFetchImpl = async (url, options) => {
         if (url.endsWith('/api/v1/auth/refresh')) {
-          return jsonResponse(makeSessionPayload('corrupt-2', 300), 200);
+          refreshCalls += 1;
+          const body = JSON.parse(options.body);
+          if (consumedTokens.has(body.refresh_token)) {
+            familyRevoked = true;
+            return jsonResponse({ detail: 'Refresh token reuse detected' }, 401);
+          }
+          consumedTokens.add(body.refresh_token);
+          return jsonResponse(makeSessionPayload(`old-tab-${refreshCalls}`, 300), 200);
         }
         throw new Error(`Unexpected URL: ${url}`);
       };
 
-      const token = await mod.refreshSession();
-      assert.equal(token, 'access-corrupt-2');
+      globalThis.sessionStorage = makeStorage(tabAStorage);
+      for (let i = 0; i < ROTATION_COUNT; i += 1) {
+        const access = await tabA.refreshSession();
+        assert.equal(access, `access-old-tab-${i + 1}`);
+      }
+      assert.equal(refreshCalls, ROTATION_COUNT);
+      assert.equal(tabAStorage.get(REFRESH_STORAGE_KEY), `refresh-old-tab-${ROTATION_COUNT}`);
+
+      // Tab B wakes up later and tries to refresh with its original token.
+      globalThis.sessionStorage = makeStorage(tabBStorage);
+      await assert.rejects(
+        () => tabB.refreshSession(),
+        (err) => err.code === 'stale_refresh_token'
+      );
+
+      // No duplicate refresh request and no backend session-family revocation.
+      assert.equal(refreshCalls, ROTATION_COUNT);
+      assert.equal(familyRevoked, false);
+      assert.equal(tabA.hasActiveSession(), true);
+      assert.equal(tabB.hasActiveSession(), false);
+      assert.equal(tabBStorage.has(REFRESH_STORAGE_KEY), false);
+
+      const persistedRaw = sharedLocalMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      const persistedList = JSON.parse(persistedRaw);
+      assert.equal(persistedList.length, ROTATION_COUNT);
+      assert.equal(persistedRaw.includes('refresh-old-tab-0'), false);
+    } finally {
+      tabA?.clearAuthSession();
+      tabA?.closeAuthSyncChannel();
+      tabB?.clearAuthSession();
+      tabB?.closeAuthSyncChannel();
+      globalThis.BroadcastChannel = originalBroadcastChannel;
+      globalThis.sessionStorage = originalSessionStorage;
+      globalThis.localStorage = originalLocalStorage;
+      if (originalNavigator === undefined) {
+        delete globalThis.navigator;
+      } else {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: originalNavigator,
+        });
+      }
+    }
+  });
+
+  it('retains all rotated fingerprints without eviction beyond 20 entries and still detects the oldest', async () => {
+    const TOTAL_ROTATIONS = 30;
+    const originalSessionStorage = globalThis.sessionStorage;
+    const makeStorage = (map) => ({
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+      clear: () => map.clear(),
+    });
+
+    const tabMap = new Map([[REFRESH_STORAGE_KEY, 'refresh-noevict-0']]);
+    const staleTabMap = new Map([[REFRESH_STORAGE_KEY, 'refresh-noevict-0']]);
+    let activeMod;
+    let staleMod;
+
+    try {
+      globalThis.sessionStorage = makeStorage(tabMap);
+      activeMod = await import('./authService.js?noevict=active');
+      globalThis.sessionStorage = makeStorage(staleTabMap);
+      staleMod = await import('./authService.js?noevict=stale');
+
+      let step = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          step += 1;
+          return jsonResponse(makeSessionPayload(`noevict-${step}`, 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      globalThis.sessionStorage = makeStorage(tabMap);
+      for (let i = 0; i < TOTAL_ROTATIONS; i += 1) {
+        await activeMod.refreshSession();
+      }
 
       const raw = storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
-      const parsed = JSON.parse(raw);
-      assert.equal(Array.isArray(parsed), true);
-      assert.equal(parsed.length, 1);
-      assert.equal(raw.includes('refresh-corrupt-1'), false);
-      assert.equal(raw.includes('refresh-corrupt-2'), false);
+      const list = JSON.parse(raw);
+      assert.equal(list.length, TOTAL_ROTATIONS);
+      assert.equal(new Set(list).size, TOTAL_ROTATIONS);
+      assert.equal(raw.includes('refresh-noevict-0'), false);
+
+      // Verify oldest fingerprint is still detected and blocks refresh without calling backend.
+      fetchCalls = [];
+      globalThis.sessionStorage = makeStorage(staleTabMap);
+      await assert.rejects(
+        () => staleMod.refreshSession(),
+        (err) => err.code === 'stale_refresh_token'
+      );
+      assert.equal(fetchCalls.length, 0);
+      assert.equal(JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY)).length, TOTAL_ROTATIONS);
+    } finally {
+      activeMod?.clearAuthSession();
+      activeMod?.closeAuthSyncChannel();
+      staleMod?.clearAuthSession();
+      staleMod?.closeAuthSyncChannel();
+      globalThis.sessionStorage = originalSessionStorage;
+    }
+  });
+
+  it('fails closed without evicting fingerprints or sending refresh when localStorage quota is exhausted', async () => {
+    const originalLocalStorage = globalThis.localStorage;
+    const quotaMap = new Map();
+    let maxEntries = 1;
+
+    globalThis.localStorage = {
+      getItem: (key) => quotaMap.get(key) ?? null,
+      setItem: (key, value) => {
+        if (key === ROTATED_FINGERPRINTS_STORAGE_KEY) {
+          const parsed = JSON.parse(value);
+          if (parsed.length > maxEntries) {
+            const err = new Error('QuotaExceededError');
+            err.name = 'QuotaExceededError';
+            throw err;
+          }
+        }
+        quotaMap.set(key, String(value));
+      },
+      removeItem: (key) => quotaMap.delete(key),
+      clear: () => quotaMap.clear(),
+    };
+
+    sessionStorageMap.set(REFRESH_STORAGE_KEY, 'refresh-quota-1');
+    const mod = await import('./authService.js?quota=1');
+
+    try {
+      let refreshCalls = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          refreshCalls += 1;
+          return jsonResponse(makeSessionPayload(`quota-${refreshCalls + 1}`, 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      // First rotation fits within quota.
+      const t1 = await mod.refreshSession();
+      assert.equal(t1, 'access-quota-2');
+      assert.equal(refreshCalls, 1);
+      const savedBeforeFailure = quotaMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      assert.equal(JSON.parse(savedBeforeFailure).length, 1);
+
+      // Second rotation exceeds quota and must fail closed WITHOUT dispatching fetch
+      // and WITHOUT evicting the existing fingerprint.
+      await assert.rejects(
+        () => mod.refreshSession(),
+        (err) => err.code === 'refresh_storage_unavailable'
+      );
+      assert.equal(refreshCalls, 1);
+      assert.equal(quotaMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY), savedBeforeFailure);
+      assert.equal(sessionStorageMap.get(REFRESH_STORAGE_KEY), 'refresh-quota-2');
     } finally {
       mod.clearAuthSession();
       mod.closeAuthSyncChannel();
+      globalThis.localStorage = originalLocalStorage;
+    }
+  });
+
+  it('prevents concurrent tabs from overwriting each other when reserving distinct fingerprints', async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalNavigator = globalThis.navigator;
+    const originalSessionStorage = globalThis.sessionStorage;
+    const originalLocalStorage = globalThis.localStorage;
+
+    const deferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const lockWaiters = [];
+    let lockHeld = false;
+    const acquireLock = () => {
+      if (!lockHeld) {
+        lockHeld = true;
+        return Promise.resolve();
+      }
+      const gate = deferred();
+      lockWaiters.push(gate);
+      return gate.promise;
+    };
+    const releaseLock = () => {
+      const next = lockWaiters.shift();
+      if (next) {
+        next.resolve();
+      } else {
+        lockHeld = false;
+      }
+    };
+
+    const makeStorage = (map) => ({
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+      clear: () => map.clear(),
+    });
+
+    const sharedLocalMap = new Map();
+    const tabAStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-conc-A-1']]);
+    const tabBStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-conc-B-1']]);
+    const tabBWaiting = deferred();
+    let lockRequests = 0;
+
+    globalThis.BroadcastChannel = undefined;
+    globalThis.localStorage = makeStorage(sharedLocalMap);
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: async (_name, _opts, fn) => {
+            lockRequests += 1;
+            const requestIndex = lockRequests;
+            if (requestIndex === 2) {
+              tabBWaiting.resolve();
+            }
+            await acquireLock();
+            globalThis.sessionStorage = makeStorage(
+              requestIndex === 1 ? tabAStorage : tabBStorage
+            );
+            try {
+              return await fn();
+            } finally {
+              releaseLock();
+            }
+          },
+        },
+      },
+    });
+
+    let tabA;
+    let tabB;
+    try {
+      globalThis.sessionStorage = makeStorage(tabAStorage);
+      tabA = await import('./authService.js?conc=A');
+
+      globalThis.sessionStorage = makeStorage(tabBStorage);
+      tabB = await import('./authService.js?conc=B');
+
+      const tabARefreshStarted = deferred();
+      const tabAGate = deferred();
+      let activeRefreshes = 0;
+      let maxConcurrentRefreshes = 0;
+
+      mockFetchImpl = async (url, options) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          activeRefreshes += 1;
+          maxConcurrentRefreshes = Math.max(maxConcurrentRefreshes, activeRefreshes);
+          const body = JSON.parse(options.body);
+          try {
+            if (body.refresh_token === 'refresh-conc-A-1') {
+              tabARefreshStarted.resolve();
+              await tabAGate.promise;
+              return jsonResponse(makeSessionPayload('conc-A-2', 300), 200);
+            }
+            if (body.refresh_token === 'refresh-conc-B-1') {
+              return jsonResponse(makeSessionPayload('conc-B-2', 300), 200);
+            }
+            throw new Error(`Unexpected token: ${body.refresh_token}`);
+          } finally {
+            activeRefreshes -= 1;
+          }
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      const promiseA = tabA.refreshSession();
+      await tabARefreshStarted.promise;
+
+      const promiseB = tabB.refreshSession();
+      await tabBWaiting.promise;
+
+      tabAGate.resolve();
+      const [resA, resB] = await Promise.all([promiseA, promiseB]);
+
+      assert.equal(resA, 'access-conc-A-2');
+      assert.equal(resB, 'access-conc-B-2');
+      // Exclusive Web Lock ensured only one refresh ran at a time.
+      assert.equal(maxConcurrentRefreshes, 1);
+
+      // Both tabs' fingerprints must be retained in shared localStorage.
+      const persistedRaw = sharedLocalMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      const persistedList = JSON.parse(persistedRaw);
+      assert.equal(persistedList.length, 2);
+      assert.equal(new Set(persistedList).size, 2);
+      assert.equal(persistedRaw.includes('refresh-conc-A-1'), false);
+      assert.equal(persistedRaw.includes('refresh-conc-B-1'), false);
+    } finally {
+      tabA?.clearAuthSession();
+      tabA?.closeAuthSyncChannel();
+      tabB?.clearAuthSession();
+      tabB?.closeAuthSyncChannel();
+      globalThis.BroadcastChannel = originalBroadcastChannel;
+      globalThis.sessionStorage = originalSessionStorage;
+      globalThis.localStorage = originalLocalStorage;
+      if (originalNavigator === undefined) {
+        delete globalThis.navigator;
+      } else {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: originalNavigator,
+        });
+      }
     }
   });
 
