@@ -498,9 +498,17 @@ export async function refreshSession(options = {}) {
       throw error;
     }
 
-    // Verify shared storage is writable before consuming the rotating refresh
-    // token on the backend. Never proceed with an uncoordinated refresh.
-    writePersistedRotatedFingerprints(persistedFingerprints);
+    // Write-ahead reservation: persist the fingerprint in shared localStorage
+    // BEFORE consuming the rotating refresh token on the backend. This verifies
+    // actual capacity for the new entry and ensures stale tabs see the
+    // fingerprint even if the response is lost, times out, fails to parse,
+    // returns HTTP 5xx, or fails post-rotation storage persistence. Never roll
+    // back this reservation after the refresh request has been dispatched.
+    const reservedFingerprints = persistedFingerprints.filter(
+      (fp) => fp !== currentFingerprint
+    );
+    reservedFingerprints.push(currentFingerprint);
+    writePersistedRotatedFingerprints(reservedFingerprints);
 
     try {
       const data = await authRequest('/api/v1/auth/refresh', {
@@ -516,11 +524,15 @@ export async function refreshSession(options = {}) {
       const accessToken = saveSession(data, generation);
       try {
         persistRotatedFingerprint(currentFingerprint);
-      } catch {
-        // Storage writability was verified before the request; if a late write
-        // error occurs after the backend already rotated the token, record it
-        // in memory, keep the new session, and still notify peers.
+      } catch (persistError) {
+        // Post-rotation persistence failed after the backend already consumed
+        // currentRefreshToken. Record locally and notify peers as
+        // defense-in-depth, but fail closed instead of silently returning.
+        // The pre-flight write-ahead reservation already placed the
+        // fingerprint in shared localStorage unless external eviction occurred.
         recordRotatedFingerprint(currentFingerprint);
+        notifyTokenRotated(currentRefreshToken);
+        throw persistError;
       }
       notifyTokenRotated(currentRefreshToken);
       return accessToken;

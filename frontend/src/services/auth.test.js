@@ -183,31 +183,46 @@ describe('authService session lifecycle', () => {
   });
 
   it('preserves valid credentials on refresh 503, network error, and timeout', async () => {
-    mockFetchImpl = async (url) => {
-      if (url.endsWith('/api/v1/auth/session')) {
-        return jsonResponse(makeSessionPayload('1', 300));
-      }
-      return jsonResponse({ detail: 'Service unavailable' }, 503);
-    };
+    const cases = [
+      {
+        suffix: '503',
+        respond: () => jsonResponse({ detail: 'Service unavailable' }, 503),
+        assertError: (err) => err.status === 503,
+      },
+      {
+        suffix: 'net',
+        respond: () => {
+          throw new TypeError('Failed to fetch');
+        },
+        assertError: (err) => err.code === 'network',
+      },
+      {
+        suffix: 'timeout',
+        respond: () => {
+          const abortErr = new Error('aborted');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        },
+        assertError: (err) => err.code === 'timeout',
+      },
+    ];
 
-    await createSession();
-    await assert.rejects(() => refreshSession(), (err) => err.status === 503);
-    assert.equal(hasActiveSession(), true);
-    assert.equal(await getValidAccessToken(), 'access-1');
+    for (const testCase of cases) {
+      clearAuthSession();
+      storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
 
-    mockFetchImpl = async () => {
-      throw new TypeError('Failed to fetch');
-    };
-    await assert.rejects(() => refreshSession());
-    assert.equal(hasActiveSession(), true);
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload(testCase.suffix, 300));
+        }
+        return testCase.respond();
+      };
 
-    mockFetchImpl = async () => {
-      const abortErr = new Error('aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    };
-    await assert.rejects(() => refreshSession(), (err) => err.code === 'timeout');
-    assert.equal(hasActiveSession(), true);
+      await createSession();
+      await assert.rejects(() => refreshSession(), testCase.assertError);
+      assert.equal(hasActiveSession(), true);
+      assert.equal(await getValidAccessToken(), `access-${testCase.suffix}`);
+    }
   });
 
   it('clears credentials on invalid/reused refresh token (401/403)', async () => {
@@ -1279,6 +1294,465 @@ describe('duplicate-tab refresh coordination', () => {
       mod.closeAuthSyncChannel();
     }
   });
+
+  it('fails closed on post-rotation localStorage write failure and prevents Tab B from replaying the consumed token', async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalNavigator = globalThis.navigator;
+    const originalSessionStorage = globalThis.sessionStorage;
+    const originalLocalStorage = globalThis.localStorage;
+
+    const channels = [];
+    const broadcastedPayloads = [];
+    const deferredMessages = [];
+
+    class DeferredBroadcastChannel {
+      constructor(name) {
+        this.name = name;
+        this.listeners = [];
+        channels.push(this);
+      }
+      addEventListener(type, fn) {
+        if (type === 'message') this.listeners.push(fn);
+      }
+      removeEventListener(type, fn) {
+        this.listeners = this.listeners.filter((l) => l !== fn);
+      }
+      postMessage(data) {
+        broadcastedPayloads.push(data);
+        for (const ch of channels) {
+          if (ch !== this && ch.name === this.name) {
+            for (const fn of ch.listeners) {
+              deferredMessages.push(() => fn({ data }));
+            }
+          }
+        }
+      }
+      close() {}
+    }
+
+    const deferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const lockWaiters = [];
+    let lockHeld = false;
+    const acquireLock = () => {
+      if (!lockHeld) {
+        lockHeld = true;
+        return Promise.resolve();
+      }
+      const gate = deferred();
+      lockWaiters.push(gate);
+      return gate.promise;
+    };
+    const releaseLock = () => {
+      const next = lockWaiters.shift();
+      if (next) {
+        next.resolve();
+      } else {
+        lockHeld = false;
+      }
+    };
+
+    const tabBWaitingForLock = deferred();
+    let lockRequests = 0;
+
+    const makeStorage = (map) => ({
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+      clear: () => map.clear(),
+    });
+
+    const tabAStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-postfail-1']]);
+    const tabBStorage = new Map([[REFRESH_STORAGE_KEY, 'refresh-postfail-1']]);
+
+    globalThis.BroadcastChannel = DeferredBroadcastChannel;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: async (_name, _opts, fn) => {
+            lockRequests += 1;
+            const requestIndex = lockRequests;
+            if (requestIndex === 2) {
+              tabBWaitingForLock.resolve();
+            }
+            await acquireLock();
+            globalThis.sessionStorage = makeStorage(
+              requestIndex === 1 ? tabAStorage : tabBStorage
+            );
+            try {
+              return await fn();
+            } finally {
+              releaseLock();
+            }
+          },
+        },
+      },
+    });
+
+    const sharedLocalMap = new Map();
+    let preflightWriteCount = 0;
+    let postRotationWriteAttempts = 0;
+    let failPostRotationWrites = false;
+
+    globalThis.localStorage = {
+      getItem: (key) => sharedLocalMap.get(key) ?? null,
+      setItem: (key, value) => {
+        if (failPostRotationWrites && key === ROTATED_FINGERPRINTS_STORAGE_KEY) {
+          postRotationWriteAttempts += 1;
+          throw new Error('QuotaExceededError');
+        }
+        if (key === ROTATED_FINGERPRINTS_STORAGE_KEY) {
+          preflightWriteCount += 1;
+        }
+        sharedLocalMap.set(key, String(value));
+      },
+      removeItem: (key) => sharedLocalMap.delete(key),
+      clear: () => sharedLocalMap.clear(),
+    };
+
+    let tabA;
+    let tabB;
+    try {
+      globalThis.sessionStorage = makeStorage(tabAStorage);
+      tabA = await import('./authService.js?postfail=A');
+
+      globalThis.sessionStorage = makeStorage(tabBStorage);
+      tabB = await import('./authService.js?postfail=B');
+
+      const consumedTokens = new Set();
+      let familyRevoked = false;
+      let refreshCalls = 0;
+      const tabARefreshStarted = deferred();
+      const tabARefreshGate = deferred();
+
+      mockFetchImpl = async (url, options) => {
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          refreshCalls += 1;
+          const body = JSON.parse(options.body);
+          if (consumedTokens.has(body.refresh_token)) {
+            familyRevoked = true;
+            return jsonResponse({ detail: 'Refresh token reuse detected' }, 401);
+          }
+          tabARefreshStarted.resolve();
+          await tabARefreshGate.promise;
+          // Backend has now consumed the old token and issued a new one.
+          consumedTokens.add(body.refresh_token);
+          // Simulate localStorage becoming unwritable immediately AFTER rotation.
+          failPostRotationWrites = true;
+          return jsonResponse(makeSessionPayload('postfail-2', 300), 200);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+
+      const promiseA = tabA.refreshSession();
+      await tabARefreshStarted.promise;
+
+      const promiseB = tabB.refreshSession();
+      await tabBWaitingForLock.promise;
+
+      tabARefreshGate.resolve();
+      const [resA, resB] = await Promise.allSettled([promiseA, promiseB]);
+
+      // Confirm this test exercised the POST-rotation write failure (not pre-flight).
+      assert.equal(preflightWriteCount, 1);
+      assert.equal(postRotationWriteAttempts, 1);
+
+      // BroadcastChannel message has NOT been delivered yet when both tabs settle.
+      assert.equal(deferredMessages.length, 1);
+
+      // Tab A MUST fail closed instead of silently returning access-postfail-2.
+      assert.equal(resA.status, 'rejected');
+      assert.equal(resA.reason.code, 'refresh_storage_unavailable');
+      assert.equal(tabA.hasActiveSession(), true);
+      assert.equal(tabAStorage.get(REFRESH_STORAGE_KEY), 'refresh-postfail-2');
+
+      // Tab B MUST reject with stale_refresh_token and MUST NOT replay refresh-postfail-1.
+      assert.equal(resB.status, 'rejected');
+      assert.equal(resB.reason.code, 'stale_refresh_token');
+      assert.equal(tabB.hasActiveSession(), false);
+      assert.equal(tabBStorage.has(REFRESH_STORAGE_KEY), false);
+
+      // Zero duplicate refresh requests and no backend family revocation.
+      assert.equal(refreshCalls, 1);
+      assert.equal(familyRevoked, false);
+
+      // Shared localStorage holds only the non-reversible fingerprint.
+      const persistedRaw = sharedLocalMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+      assert.equal(typeof persistedRaw, 'string');
+      const persistedList = JSON.parse(persistedRaw);
+      assert.equal(Array.isArray(persistedList), true);
+      assert.equal(persistedList.length, 1);
+      assert.equal(persistedRaw.includes('refresh-postfail-1'), false);
+      assert.equal(persistedRaw.includes('refresh-postfail-2'), false);
+      assert.equal(persistedRaw.includes('access-postfail-2'), false);
+
+      // Deliver deferred broadcast and confirm no raw token leakage.
+      for (const deliver of deferredMessages.splice(0)) {
+        deliver();
+      }
+      assert.equal(broadcastedPayloads.length, 1);
+      const serialized = JSON.stringify(broadcastedPayloads[0]);
+      assert.equal(serialized.includes('refresh-postfail-1'), false);
+      assert.equal(serialized.includes('refresh-postfail-2'), false);
+      assert.equal(serialized.includes('access-postfail-2'), false);
+    } finally {
+      tabA?.clearAuthSession();
+      tabA?.closeAuthSyncChannel();
+      tabB?.clearAuthSession();
+      tabB?.closeAuthSyncChannel();
+      globalThis.BroadcastChannel = originalBroadcastChannel;
+      globalThis.sessionStorage = originalSessionStorage;
+      globalThis.localStorage = originalLocalStorage;
+      if (originalNavigator === undefined) {
+        delete globalThis.navigator;
+      } else {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: originalNavigator,
+        });
+      }
+    }
+  });
+
+  for (const scenario of [
+    {
+      name: 'timeout after backend consumption',
+      key: 'timeout',
+      failAfterConsume: () => {
+        const abortErr = new Error('aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      },
+      assertTabAError: (err) => err.code === 'timeout',
+    },
+    {
+      name: 'network failure after backend consumption',
+      key: 'network',
+      failAfterConsume: () => {
+        throw new TypeError('Failed to fetch');
+      },
+      assertTabAError: (err) => err.code === 'network',
+    },
+    {
+      name: 'malformed/truncated 200 response after backend consumption',
+      key: 'parse',
+      failAfterConsume: () =>
+        new Response('{"access_token":"truncated', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      assertTabAError: (err) => err.code === 'parse',
+    },
+    {
+      name: 'HTTP 503 after backend consumption',
+      key: 'http503',
+      failAfterConsume: () =>
+        jsonResponse({ detail: 'Service unavailable' }, 503),
+      assertTabAError: (err) => err.code === 'http' && err.status === 503,
+    },
+  ]) {
+    it(`preserves fingerprint reservation and blocks Tab B replay on ${scenario.name}`, async () => {
+      const originalBroadcastChannel = globalThis.BroadcastChannel;
+      const originalNavigator = globalThis.navigator;
+      const originalSessionStorage = globalThis.sessionStorage;
+      const originalLocalStorage = globalThis.localStorage;
+
+      const channels = [];
+      const deferredMessages = [];
+
+      class DeferredBroadcastChannel {
+        constructor(name) {
+          this.name = name;
+          this.listeners = [];
+          channels.push(this);
+        }
+        addEventListener(type, fn) {
+          if (type === 'message') this.listeners.push(fn);
+        }
+        removeEventListener(type, fn) {
+          this.listeners = this.listeners.filter((l) => l !== fn);
+        }
+        postMessage(data) {
+          for (const ch of channels) {
+            if (ch !== this && ch.name === this.name) {
+              for (const fn of ch.listeners) {
+                deferredMessages.push(() => fn({ data }));
+              }
+            }
+          }
+        }
+        close() {}
+      }
+
+      const deferred = () => {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      const lockWaiters = [];
+      let lockHeld = false;
+      const acquireLock = () => {
+        if (!lockHeld) {
+          lockHeld = true;
+          return Promise.resolve();
+        }
+        const gate = deferred();
+        lockWaiters.push(gate);
+        return gate.promise;
+      };
+      const releaseLock = () => {
+        const next = lockWaiters.shift();
+        if (next) {
+          next.resolve();
+        } else {
+          lockHeld = false;
+        }
+      };
+
+      const tabBWaitingForLock = deferred();
+      let lockRequests = 0;
+
+      const makeStorage = (map) => ({
+        getItem: (key) => map.get(key) ?? null,
+        setItem: (key, value) => map.set(key, String(value)),
+        removeItem: (key) => map.delete(key),
+        clear: () => map.clear(),
+      });
+
+      const sharedToken = `refresh-ambig-${scenario.key}-1`;
+      const tabAStorage = new Map([[REFRESH_STORAGE_KEY, sharedToken]]);
+      const tabBStorage = new Map([[REFRESH_STORAGE_KEY, sharedToken]]);
+      const sharedLocalMap = new Map();
+
+      globalThis.BroadcastChannel = DeferredBroadcastChannel;
+      globalThis.localStorage = makeStorage(sharedLocalMap);
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          locks: {
+            request: async (_name, _opts, fn) => {
+              lockRequests += 1;
+              const requestIndex = lockRequests;
+              if (requestIndex === 2) {
+                tabBWaitingForLock.resolve();
+              }
+              await acquireLock();
+              globalThis.sessionStorage = makeStorage(
+                requestIndex === 1 ? tabAStorage : tabBStorage
+              );
+              try {
+                return await fn();
+              } finally {
+                releaseLock();
+              }
+            },
+          },
+        },
+      });
+
+      let tabA;
+      let tabB;
+      try {
+        globalThis.sessionStorage = makeStorage(tabAStorage);
+        tabA = await import(`./authService.js?ambig=${scenario.key}&tab=A`);
+
+        globalThis.sessionStorage = makeStorage(tabBStorage);
+        tabB = await import(`./authService.js?ambig=${scenario.key}&tab=B`);
+
+        const consumedTokens = new Set();
+        let familyRevoked = false;
+        let refreshCalls = 0;
+        const tabARefreshStarted = deferred();
+        const tabARefreshGate = deferred();
+
+        mockFetchImpl = async (url, options) => {
+          if (url.endsWith('/api/v1/auth/refresh')) {
+            refreshCalls += 1;
+            const body = JSON.parse(options.body);
+            if (consumedTokens.has(body.refresh_token)) {
+              familyRevoked = true;
+              return jsonResponse({ detail: 'Refresh token reuse detected' }, 401);
+            }
+            tabARefreshStarted.resolve();
+            await tabARefreshGate.promise;
+            // Backend MUST mark the old token as consumed BEFORE the response fails.
+            consumedTokens.add(body.refresh_token);
+            return scenario.failAfterConsume();
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        };
+
+        const promiseA = tabA.refreshSession();
+        await tabARefreshStarted.promise;
+
+        const promiseB = tabB.refreshSession();
+        await tabBWaitingForLock.promise;
+
+        tabARefreshGate.resolve();
+        const [resA, resB] = await Promise.allSettled([promiseA, promiseB]);
+
+        // BroadcastChannel has not delivered anything before Tab B acquired the lock.
+        assert.equal(deferredMessages.length, 0);
+
+        // Tab A surfaces the ambiguous error.
+        assert.equal(resA.status, 'rejected');
+        assert.equal(
+          scenario.assertTabAError(resA.reason),
+          true,
+          `Unexpected Tab A error: ${resA.reason?.code} / ${resA.reason?.status}`
+        );
+
+        // Tab B MUST reject with stale_refresh_token and MUST NOT replay the old token.
+        assert.equal(resB.status, 'rejected');
+        assert.equal(resB.reason.code, 'stale_refresh_token');
+        assert.equal(tabB.hasActiveSession(), false);
+        assert.equal(tabBStorage.has(REFRESH_STORAGE_KEY), false);
+
+        // Only Tab A contacted the backend; token family was NOT revoked.
+        assert.equal(refreshCalls, 1);
+        assert.equal(consumedTokens.has(sharedToken), true);
+        assert.equal(familyRevoked, false);
+
+        // Fingerprint reservation remains in shared localStorage with no raw token leakage.
+        const persistedRaw = sharedLocalMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+        assert.equal(typeof persistedRaw, 'string');
+        const persistedList = JSON.parse(persistedRaw);
+        assert.equal(Array.isArray(persistedList), true);
+        assert.equal(persistedList.length, 1);
+        assert.equal(persistedRaw.includes(sharedToken), false);
+      } finally {
+        tabA?.clearAuthSession();
+        tabA?.closeAuthSyncChannel();
+        tabB?.clearAuthSession();
+        tabB?.closeAuthSyncChannel();
+        globalThis.BroadcastChannel = originalBroadcastChannel;
+        globalThis.sessionStorage = originalSessionStorage;
+        globalThis.localStorage = originalLocalStorage;
+        if (originalNavigator === undefined) {
+          delete globalThis.navigator;
+        } else {
+          Object.defineProperty(globalThis, 'navigator', {
+            configurable: true,
+            value: originalNavigator,
+          });
+        }
+      }
+    });
+  }
 });
 
 describe('refresh safety without Web Locks API', () => {
