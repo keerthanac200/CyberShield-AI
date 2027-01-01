@@ -61,6 +61,7 @@ const {
   getValidAccessToken,
   hasActiveSession,
   logout,
+  onSessionReplaced,
   refreshSession,
 } = await import('./authService.js');
 
@@ -2743,5 +2744,320 @@ describe('non-consuming transient refresh failure retry safety', () => {
     // Because rollback failed, the reservation remains (fail closed).
     const persisted = JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY) || '[]');
     assert.equal(persisted.length, 1);
+  });
+});
+
+describe('SHA-256 fingerprint security and legacy migration (Medium #2)', () => {
+  function legacyHashForTest(token) {
+    let h1 = 0xdeadbeef ^ token.length;
+    let h2 = 0x41c6ce57 ^ token.length;
+    for (let i = 0; i < token.length; i += 1) {
+      const ch = token.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 =
+      Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+      Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 =
+      Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+      Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0)
+      .toString(16)
+      .padStart(8, '0')}`;
+  }
+
+  async function sha256HexForTest(token) {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(token)
+    );
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  it('persists 64-char SHA-256 hex digest with <= 90-day expiry metadata', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const beforeMs = Date.now();
+    const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('sha256t', 300), 201);
+      }
+      return jsonResponse({
+        installation_id: 'inst-sha256t',
+        access_token: 'access-sha256t-2',
+        refresh_token: 'refresh-sha256t-2',
+        token_type: 'Bearer',
+        expires_in: 900,
+      });
+    };
+
+    await createSession();
+    await refreshSession();
+
+    const expectedFp = await sha256HexForTest('refresh-sha256t');
+    const raw = storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const entries = JSON.parse(raw);
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].fp, expectedFp);
+    assert.match(entries[0].fp, /^[0-9a-f]{64}$/);
+    assert.equal(raw.includes('refresh-sha256t'), false);
+    assert.ok(entries[0].exp >= beforeMs + NINETY_DAYS_MS - 5000);
+    assert.ok(entries[0].exp <= Date.now() + NINETY_DAYS_MS + 5000);
+  });
+
+  it('recognizes legacy 64-bit string fingerprints and migrates them without dropping unexpired entries', async () => {
+    const legacyToken = 'refresh-legacy-old-1';
+    const legacyFp = legacyHashForTest(legacyToken);
+
+    // 1. Direct replay against legacy string entry MUST fail closed without hitting backend.
+    storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, JSON.stringify([legacyFp]));
+    const originalSessionStorage = globalThis.sessionStorage;
+    const legacyTabMap = new Map([[REFRESH_STORAGE_KEY, legacyToken]]);
+    globalThis.sessionStorage = {
+      getItem: (k) => (legacyTabMap.has(k) ? legacyTabMap.get(k) : null),
+      setItem: (k, v) => legacyTabMap.set(k, String(v)),
+      removeItem: (k) => legacyTabMap.delete(k),
+      clear: () => legacyTabMap.clear(),
+    };
+    const legacyMod = await import('./authService.js?legacymig=1');
+    let refreshHits = 0;
+    mockFetchImpl = async () => {
+      refreshHits += 1;
+      return jsonResponse(makeSessionPayload('should-not-hit'), 200);
+    };
+    try {
+      await assert.rejects(() => legacyMod.refreshSession(), (err) => err.code === 'stale_refresh_token');
+      assert.equal(refreshHits, 0);
+    } finally {
+      legacyMod.clearAuthSession();
+      legacyMod.closeAuthSyncChannel();
+      globalThis.sessionStorage = originalSessionStorage;
+    }
+
+    // 2. Rotating a brand-new token migrates the legacy string into { fp, exp } AND adds new SHA-256 entry.
+    storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, JSON.stringify([legacyFp]));
+    clearAuthSession();
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('mignew', 300), 201);
+      }
+      return jsonResponse({
+        installation_id: 'inst-mignew',
+        access_token: 'access-mignew-2',
+        refresh_token: 'refresh-mignew-2',
+        token_type: 'Bearer',
+        expires_in: 900,
+      });
+    };
+    await createSession();
+    await refreshSession();
+
+    const migrated = JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY));
+    const newExpectedFp = await sha256HexForTest('refresh-mignew');
+    assert.equal(migrated.length, 2);
+    const legacyEntry = migrated.find((e) => e.fp === legacyFp);
+    const newEntry = migrated.find((e) => e.fp === newExpectedFp);
+    assert.ok(legacyEntry && typeof legacyEntry.exp === 'number' && legacyEntry.exp > Date.now());
+    assert.ok(newEntry && /^[0-9a-f]{64}$/.test(newEntry.fp));
+  });
+
+  it('prunes expired entries while retaining all unexpired entries', async () => {
+    clearAuthSession();
+    const expiredFp = await sha256HexForTest('expired-old-token');
+    const unexpiredFp = await sha256HexForTest('unexpired-recent-token');
+    storageMap.set(
+      ROTATED_FINGERPRINTS_STORAGE_KEY,
+      JSON.stringify([
+        { fp: expiredFp, exp: Date.now() - 10_000 },
+        { fp: unexpiredFp, exp: Date.now() + 60_000 },
+      ])
+    );
+
+    mockFetchImpl = async (url) => {
+      if (url.endsWith('/api/v1/auth/session')) {
+        return jsonResponse(makeSessionPayload('prune1', 300), 201);
+      }
+      return jsonResponse({
+        installation_id: 'inst-prune1',
+        access_token: 'access-prune1-2',
+        refresh_token: 'refresh-prune1-2',
+        token_type: 'Bearer',
+        expires_in: 900,
+      });
+    };
+    await createSession();
+    await refreshSession();
+
+    const entries = JSON.parse(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY));
+    const fps = entries.map((e) => e.fp);
+    assert.equal(fps.includes(expiredFp), false, 'expired fingerprint must be pruned');
+    assert.equal(fps.includes(unexpiredFp), true, 'unexpired fingerprint must be retained');
+    assert.equal(fps.includes(await sha256HexForTest('refresh-prune1')), true);
+  });
+
+  it('fails closed on corrupted object-format fingerprint entries without wiping storage', async () => {
+    const corruptedPayloads = [
+      JSON.stringify([{ fp: 123, exp: Date.now() + 10000 }]),
+      JSON.stringify([{ fp: 'valid', exp: 'not-a-number' }]),
+      JSON.stringify([{ fp: 'valid', exp: -5 }]),
+      JSON.stringify([{ fp: '   ', exp: Date.now() + 10000 }]),
+      JSON.stringify([{ fp: 'valid', exp: null }]),
+      JSON.stringify([null]),
+    ];
+
+    for (const bad of corruptedPayloads) {
+      clearAuthSession();
+      storageMap.set(ROTATED_FINGERPRINTS_STORAGE_KEY, bad);
+      let refreshHits = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload('corruptobj', 300), 201);
+        }
+        refreshHits += 1;
+        return jsonResponse(makeSessionPayload('corruptobj-2', 300), 200);
+      };
+      await createSession();
+      await assert.rejects(() => refreshSession(), (err) => err.code === 'refresh_history_corrupted');
+      assert.equal(refreshHits, 0);
+      assert.equal(storageMap.get(ROTATED_FINGERPRINTS_STORAGE_KEY), bad);
+    }
+  });
+
+  it('fails closed when Web Crypto SHA-256 is unavailable (never downgrades to weak hash)', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const originalCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: {},
+    });
+
+    try {
+      let refreshHits = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload('nocrypto', 300), 201);
+        }
+        refreshHits += 1;
+        return jsonResponse(makeSessionPayload('nocrypto-2', 300), 200);
+      };
+      await createSession();
+      await assert.rejects(() => refreshSession(), (err) => err.code === 'refresh_crypto_unavailable');
+      assert.equal(refreshHits, 0);
+      assert.equal(storageMap.has(ROTATED_FINGERPRINTS_STORAGE_KEY), false);
+    } finally {
+      if (originalCryptoDesc) {
+        Object.defineProperty(globalThis, 'crypto', originalCryptoDesc);
+      } else {
+        delete globalThis.crypto;
+      }
+    }
+  });
+});
+
+describe('session replacement notifications (Medium #3)', () => {
+  it('does not notify on first-time createSession and notifies on expired/revoked and stale replacements', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const events = [];
+    const unsubscribe = onSessionReplaced((evt) => events.push(evt));
+
+    try {
+      // 1. First-time session creation must NOT fire notification.
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          return jsonResponse(makeSessionPayload('notify-first', 300), 201);
+        }
+        return jsonResponse({ detail: 'Invalid or expired refresh token.' }, 401);
+      };
+      await getValidAccessToken();
+      assert.equal(events.length, 0);
+
+      // 2. Expiring session failing refresh with 401 triggers replacement notification once.
+      clearAuthSession();
+      let seq = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          seq += 1;
+          return jsonResponse(makeSessionPayload(`notify-exp-${seq}`, 10), 201);
+        }
+        return jsonResponse({ detail: 'Invalid or expired refresh token.' }, 401);
+      };
+      await createSession();
+      await getValidAccessToken();
+      assert.equal(events.length, 1);
+      assert.deepEqual(events[0], { reason: 'expired_or_revoked' });
+
+      // 3. Second consecutive replacement (no logout) also notifies once.
+      await getValidAccessToken();
+      assert.equal(events.length, 2);
+      assert.deepEqual(events[1], { reason: 'expired_or_revoked' });
+
+      // 4. Stale refresh-token replacement reports reason 'stale_refresh_token'.
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          seq += 1;
+          return jsonResponse(makeSessionPayload(`notify-stale-${seq}`, 10), 201);
+        }
+        return jsonResponse({ detail: 'Service unavailable' }, 503);
+      };
+      await createSession();
+      await assert.rejects(() => refreshSession(), (err) => err.status === 503);
+      await getValidAccessToken();
+      assert.equal(events.length, 3);
+      assert.deepEqual(events[2], { reason: 'stale_refresh_token' });
+
+      // 5. Unsubscribe stops further notifications.
+      unsubscribe();
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          seq += 1;
+          return jsonResponse(makeSessionPayload(`notify-after-unsub-${seq}`, 10), 201);
+        }
+        return jsonResponse({ detail: 'Invalid' }, 401);
+      };
+      await createSession();
+      await getValidAccessToken();
+      assert.equal(events.length, 3);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('deduplicates concurrent replacement notifications and ignores throwing listeners', async () => {
+    clearAuthSession();
+    storageMap.delete(ROTATED_FINGERPRINTS_STORAGE_KEY);
+    const events = [];
+    const unsubThrow = onSessionReplaced(() => {
+      throw new Error('listener boom');
+    });
+    const unsubRecord = onSessionReplaced((evt) => events.push(evt));
+
+    try {
+      let seq = 0;
+      mockFetchImpl = async (url) => {
+        if (url.endsWith('/api/v1/auth/session')) {
+          seq += 1;
+          return jsonResponse(makeSessionPayload(`conc-repl-${seq}`, 10), 201);
+        }
+        await new Promise((r) => setTimeout(r, 15));
+        return jsonResponse({ detail: 'Expired' }, 401);
+      };
+
+      await createSession();
+      const [t1, t2] = await Promise.all([getValidAccessToken(), getValidAccessToken()]);
+      assert.equal(t1, t2);
+      assert.equal(events.length, 1);
+      assert.deepEqual(events[0], { reason: 'expired_or_revoked' });
+    } finally {
+      unsubThrow();
+      unsubRecord();
+    }
   });
 });
