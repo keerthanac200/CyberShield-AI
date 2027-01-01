@@ -8,6 +8,7 @@ import {
   CloudOff,
   Cpu,
   FileBarChart2,
+  Gauge,
   GraduationCap,
   Image as ImageIcon,
   ImageUp,
@@ -169,14 +170,101 @@ function formatDate(value) {
   }).format(date);
 }
 
+function normalizeAverageScore(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(value);
+}
+
+function classifyReportsError(err) {
+  const status = typeof err?.status === 'number' ? err.status : null;
+  const fallbackMessage =
+    err?.message || 'Unable to fetch saved reports from the backend right now.';
+
+  if (status === 401) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Authentication required',
+      summary: 'Authentication required (HTTP 401)',
+      message:
+        err?.message ||
+        'Your session could not be authenticated. Please refresh to start a new session.',
+    };
+  }
+
+  if (status === 404) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Reports endpoint not found',
+      summary: 'Reports API not found (HTTP 404)',
+      message:
+        err?.message || 'The requested reports endpoint was not found on the backend.',
+    };
+  }
+
+  if (status === 500) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Backend server error',
+      summary: 'Server error (HTTP 500)',
+      message:
+        err?.message || 'The backend encountered an internal server error.',
+    };
+  }
+
+  if (status === 503) {
+    return {
+      kind: 'http',
+      status,
+      title: 'Service temporarily unavailable',
+      summary: 'Service unavailable (HTTP 503)',
+      message:
+        err?.message || 'The backend service is temporarily unavailable.',
+    };
+  }
+
+  if (status !== null) {
+    return {
+      kind: 'http',
+      status,
+      title: `Reports API error (HTTP ${status})`,
+      summary: `API error (HTTP ${status})`,
+      message: fallbackMessage,
+    };
+  }
+
+  if (err?.code === 'timeout') {
+    return {
+      kind: 'timeout',
+      status: null,
+      title: 'Reports request timed out',
+      summary: 'Request timed out',
+      message:
+        err?.message || 'The server took too long to respond. Please try again.',
+    };
+  }
+
+  return {
+    kind: 'network',
+    status: null,
+    title: 'Unable to reach reports server',
+    summary: 'Could not reach reports API',
+    message: fallbackMessage,
+  };
+}
+
 export default function DashboardPage() {
   const { status, data, error: healthError, refresh: refreshHealth } = useBackendHealth();
   const { settings } = useLocalSettings();
 
   const [recentReports, setRecentReports] = useState([]);
   const [totalReports, setTotalReports] = useState(null);
+  const [averageRiskScore, setAverageRiskScore] = useState(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(true);
-  const [reportsError, setReportsError] = useState('');
+  const [reportsError, setReportsError] = useState(null);
   const abortRef = useRef(null);
 
   const loadDashboardData = useCallback(async () => {
@@ -187,7 +275,8 @@ export default function DashboardPage() {
     abortRef.current = controller;
 
     setReportsLoading(true);
-    setReportsError('');
+    setReportsError(null);
+    setSummaryError(false);
 
     try {
       const [listResult, summaryResult] = await Promise.allSettled([
@@ -196,6 +285,16 @@ export default function DashboardPage() {
       ]);
 
       if (controller.signal.aborted) return;
+
+      if (summaryResult.status === 'fulfilled') {
+        setAverageRiskScore(
+          normalizeAverageScore(summaryResult.value?.average_risk_score)
+        );
+        setSummaryError(false);
+      } else if (summaryResult.reason?.code !== 'aborted') {
+        setAverageRiskScore(null);
+        setSummaryError(true);
+      }
 
       if (listResult.status === 'fulfilled') {
         const res = listResult.value;
@@ -211,16 +310,15 @@ export default function DashboardPage() {
       } else if (listResult.reason?.code !== 'aborted') {
         setRecentReports([]);
         setTotalReports(null);
-        setReportsError(
-          listResult.reason?.message ||
-            'Unable to fetch saved reports from the backend right now.'
-        );
+        setReportsError(classifyReportsError(listResult.reason));
       }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
       setRecentReports([]);
       setTotalReports(null);
-      setReportsError(err?.message || 'Unable to load dashboard data.');
+      setAverageRiskScore(null);
+      setSummaryError(true);
+      setReportsError(classifyReportsError(err));
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -294,27 +392,59 @@ export default function DashboardPage() {
       </section>
 
       {/* Live Backend Overview Strip (Strictly real backend data only) */}
-      <section aria-label="Live backend status and report total" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <section aria-label="Live backend status and report total" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="cs-card flex items-center justify-between gap-4 p-5">
           <div className="min-w-0 space-y-1">
             <p className="text-xs font-medium text-[#64748B]">Total Saved Reports</p>
             {reportsLoading ? (
               <div className="mt-1.5 h-8 w-16 animate-pulse rounded bg-[#EDF0F5]" />
-            ) : reportsError ? (
+            ) : reportsError || totalReports === null ? (
               <p className="text-[14px] font-semibold text-[#872B2B]">Unavailable</p>
             ) : (
               <p className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
-                {totalReports ?? 0}
+                {totalReports}
               </p>
             )}
             <p className="truncate text-[11.5px] text-[#64748B]">
               {reportsError
-                ? 'Could not reach reports API'
+                ? reportsError.summary
                 : 'Actual count from backend storage'}
             </p>
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D2E2F2] bg-[#EDF4FB] text-[#2E5E96]">
             <FileBarChart2 className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+          </div>
+        </div>
+
+        <div className="cs-card flex items-center justify-between gap-4 p-5">
+          <div className="min-w-0 space-y-1">
+            <p className="text-xs font-medium text-[#64748B]">Average Risk Score</p>
+            {reportsLoading ? (
+              <div className="mt-1.5 h-8 w-20 animate-pulse rounded bg-[#EDF0F5]" />
+            ) : summaryError ? (
+              <p className="text-[14px] font-semibold text-[#872B2B]">Unavailable</p>
+            ) : averageRiskScore === null ? (
+              <p className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#64748B] tabular-nums">
+                —
+              </p>
+            ) : (
+              <p className="flex items-baseline gap-1">
+                <span className="text-[30px] font-semibold leading-none tracking-[-0.02em] text-[#1E2430] tabular-nums">
+                  {averageRiskScore}
+                </span>
+                <span className="text-xs font-medium text-[#64748B]">/ 100</span>
+              </p>
+            )}
+            <p className="truncate text-[11.5px] text-[#64748B]">
+              {summaryError
+                ? 'Could not load report summary'
+                : averageRiskScore === null
+                ? 'No scored reports yet'
+                : 'Across saved backend reports'}
+            </p>
+          </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#EBD9AE] bg-[#FDF8EC] text-[#826016]">
+            <Gauge className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
           </div>
         </div>
 
@@ -478,13 +608,17 @@ export default function DashboardPage() {
             className="flex flex-col items-center justify-center rounded-xl border border-[#E6C2C2] bg-[#FAEDED]/70 px-6 py-10 text-center"
           >
             <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#E6C2C2] bg-white text-[#872B2B]">
-              <CloudOff className="h-5 w-5" aria-hidden="true" />
+              {reportsError.kind === 'network' ? (
+                <CloudOff className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-5 w-5" aria-hidden="true" />
+              )}
             </div>
             <h4 className="mt-3 text-sm font-semibold text-[#7A2727]">
-              Unable to load recent reports
+              {reportsError.title}
             </h4>
             <p className="mt-1 max-w-md text-xs leading-relaxed text-[#8C4343]">
-              {reportsError}
+              {reportsError.message}
             </p>
             <button
               type="button"
