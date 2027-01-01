@@ -51,10 +51,13 @@ fun PrivacyCentreScreen(
     onConfirmDeleteAllHistory: () -> Unit,
     onDismissPrivacyStatus: () -> Unit,
     isClearingLocalData: Boolean = false,
+    onLogoutSession: () -> Unit = {},
+    isLoggingOutSession: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val semantic = CyberShieldTheme.colors
     var showClearWebViewDialog by remember { mutableStateOf(false) }
+    var showLogoutSessionDialog by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -172,7 +175,7 @@ fun PrivacyCentreScreen(
 
                 PrivacySectionCard(
                     title = "7. Report Storage & Retention",
-                    body = "Saved browsing history is stored in PostgreSQL scoped to this installation's random anonymous UUID (X-Client-Id). This UUID separates records per device, but it is NOT an authenticated login system. Automatic expiry cleanup is controlled server-side by REPORT_RETENTION_DAYS (0 disables automatic expiry by default). You can delete single records in History or delete all records below.",
+                    body = "Saved browsing history is stored in PostgreSQL scoped to a server-issued anonymous installation session. Access tokens stay in memory only, and refresh tokens are encrypted on-device with Android Keystore (AES-256-GCM) and excluded from backups. Automatic expiry cleanup is controlled server-side by REPORT_RETENTION_DAYS (0 disables automatic expiry by default). You can delete single records in History, delete all records below, or reset your installation session.",
                 )
 
                 PrivacySectionCard(
@@ -222,6 +225,36 @@ fun PrivacyCentreScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                 }
                                 Text(text = stringResource(R.string.action_clear_webview_data))
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.6.dp, color = semantic.subtleBorder)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.privacy_logout_session_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = stringResource(R.string.privacy_logout_session_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = { showLogoutSessionDialog = true },
+                                enabled = !isLoggingOutSession,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (isLoggingOutSession) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(text = stringResource(R.string.action_logout_session))
                             }
                         }
 
@@ -292,6 +325,33 @@ fun PrivacyCentreScreen(
                 TextButton(
                     enabled = !isClearingLocalData,
                     onClick = { showClearWebViewDialog = false },
+                ) {
+                    Text(text = stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showLogoutSessionDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isLoggingOutSession) showLogoutSessionDialog = false },
+            title = { Text(text = stringResource(R.string.privacy_logout_session_confirm_title)) },
+            text = { Text(text = stringResource(R.string.privacy_logout_session_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !isLoggingOutSession,
+                    onClick = {
+                        showLogoutSessionDialog = false
+                        onLogoutSession()
+                    },
+                ) {
+                    Text(text = stringResource(R.string.action_logout_session))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isLoggingOutSession,
+                    onClick = { showLogoutSessionDialog = false },
                 ) {
                     Text(text = stringResource(R.string.action_cancel))
                 }

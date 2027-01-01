@@ -110,6 +110,25 @@ class ReportsModelsTest {
     }
 
     @Test
+    fun parseReportSummary_preservesUnclassifiedRiskLevelCount() {
+        val json = """
+            {
+              "success": true,
+              "total_reports": 3,
+              "by_type": {"url": 3},
+              "by_risk_level": {"low": 1, "UNCLASSIFIED": 2},
+              "average_risk_score": 12.5
+            }
+        """.trimIndent()
+
+        val summary = ReportsJson.parseReportSummary(json)
+        assertNotNull(summary)
+        assertEquals(1, summary!!.byRiskLevel["low"])
+        assertEquals(2, summary.byRiskLevel["unclassified"])
+        assertEquals(12.5, summary.averageRiskScore!!, 0.001)
+    }
+
+    @Test
     fun parseReportDetail_parsesStructuredEvidenceAndMetadata() {
         val json = """
             {

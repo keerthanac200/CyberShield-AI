@@ -31,6 +31,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,8 @@ fun BrowserScreen(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onSelectTheme: (AppThemeMode) -> Unit = {},
     onRequestDefaultBrowser: () -> Unit = {},
+    onLogoutSession: () -> Unit = {},
+    isLoggingOutSession: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val reportsState = reportsViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: ReportsUiState()
@@ -151,7 +154,8 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(viewModel, webViewRef) {
+    val latestWebViewRef by rememberUpdatedState(webViewRef)
+    LaunchedEffect(viewModel) {
         viewModel.commands.collect { command ->
             when (command) {
                 is WebViewCommand.StartDownload -> {
@@ -165,7 +169,7 @@ fun BrowserScreen(
                         viewModel.onDownloadOutcome(outcome)
                     }
                 }
-                WebViewCommand.GoBack -> webViewRef?.let { webView ->
+                WebViewCommand.GoBack -> latestWebViewRef?.let { webView ->
                     if (webView.canGoBack()) {
                         val targetUrl = webView.copyBackForwardList().let { list ->
                             if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1)?.url else null
@@ -177,7 +181,7 @@ fun BrowserScreen(
                         viewModel.clearPendingHistoryNavigation()
                     }
                 }
-                WebViewCommand.GoForward -> webViewRef?.let { webView ->
+                WebViewCommand.GoForward -> latestWebViewRef?.let { webView ->
                     if (webView.canGoForward()) {
                         val targetUrl = webView.copyBackForwardList().let { list ->
                             if (list.currentIndex + 1 < list.size) {
@@ -193,8 +197,8 @@ fun BrowserScreen(
                         viewModel.clearPendingHistoryNavigation()
                     }
                 }
-                WebViewCommand.Reload -> webViewRef?.reload()
-                WebViewCommand.Stop -> webViewRef?.stopLoading()
+                WebViewCommand.Reload -> latestWebViewRef?.reload()
+                WebViewCommand.Stop -> latestWebViewRef?.stopLoading()
             }
         }
     }
@@ -474,6 +478,8 @@ fun BrowserScreen(
                             onConfirmDeleteAllHistory = { reportsViewModel?.confirmBulkDelete() },
                             onDismissPrivacyStatus = { reportsViewModel?.dismissPrivacyStatusMessage() },
                             isClearingLocalData = state.isClearingBrowsingData,
+                            onLogoutSession = onLogoutSession,
+                            isLoggingOutSession = isLoggingOutSession,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

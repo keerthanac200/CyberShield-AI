@@ -2,12 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="cybershield_prefs.xml" />
+        <exclude domain="sharedpref" path="cybershield_auth_secure.xml" />
         <exclude domain="database" path="webview.db" />
         <exclude domain="database" path="webviewCache.db" />
         <exclude domain="root" path="app_webview/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="cybershield_prefs.xml" />
+        <exclude domain="sharedpref" path="cybershield_auth_secure.xml" />
         <exclude domain="database" path="webview.db" />
         <exclude domain="database" path="webviewCache.db" />
         <exclude domain="root" path="app_webview/" />

@@ -780,6 +780,203 @@ class BrowserViewModelTest {
         assertEquals("https://new.example/", vm.uiState.value.pendingLoad?.url)
     }
 
+    @Test
+    fun warnApproval_expiresAfterTtlAndForcesRescan() = runTest(testDispatcher) {
+        var nowMs = 1_000L
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            scanRepository = UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.WARN, 45, url))
+            }),
+            clockMs = { nowMs },
+        )
+
+        vm.submitAddress("https://warn-ttl.example/page")
+        advanceUntilIdle()
+        assertEquals(1, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+
+        vm.proceedPastWarning()
+        advanceUntilIdle()
+        val firstLoadId = vm.uiState.value.pendingLoad!!.id
+        vm.consumePendingLoad(firstLoadId)
+        vm.onPageFinished("https://warn-ttl.example/page", canGoBack = false, canGoForward = false)
+
+        // Within TTL, direct non-redirect revisit stays approved.
+        nowMs += BrowserViewModel.WARN_APPROVAL_TTL_MS - 1_000L
+        assertFalse(vm.shouldInterceptNavigation("https://warn-ttl.example/page", isRedirect = false))
+        assertEquals(1, scanCount)
+
+        // Past TTL, approval is purged and navigation must be re-scanned.
+        nowMs += 2_000L
+        assertTrue(vm.shouldInterceptNavigation("https://warn-ttl.example/page", isRedirect = false))
+        advanceUntilIdle()
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+    }
+
+    @Test
+    fun redirectToPreviouslyWarnedUrl_forcesRescanAndHonorsBlock() = runTest(testDispatcher) {
+        var actionToReturn = ScanAction.WARN
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            scanRepository = UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(actionToReturn, if (actionToReturn == ScanAction.BLOCK) 95 else 40, url))
+            }),
+        )
+
+        vm.submitAddress("https://redirect-warn.example/a")
+        advanceUntilIdle()
+        vm.proceedPastWarning()
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://redirect-warn.example/a", canGoBack = false, canGoForward = false)
+
+        // Move activeApprovedCanonical away to another page.
+        actionToReturn = ScanAction.ALLOW
+        vm.submitAddress("https://other.example/")
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://other.example/", canGoBack = true, canGoForward = false)
+
+        // A server redirect back to the previously warned URL must NOT skip scanning.
+        actionToReturn = ScanAction.BLOCK
+        val beforeRedirectScans = scanCount
+        assertTrue(vm.shouldInterceptNavigation("https://redirect-warn.example/a", isRedirect = true))
+        advanceUntilIdle()
+        assertEquals(beforeRedirectScans + 1, scanCount)
+        assertNotNull(vm.uiState.value.blockedResult)
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
+    @Test
+    fun canonicalForMatch_normalizesSchemeHostDefaultPortsAndFragmentWithoutConflatingPathOrQuery() {
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ -> UrlScanOutcome.Success(resultFor(ScanAction.ALLOW, 0, url)) }),
+        )
+
+        assertEquals(
+            vm.canonicalForMatch("https://Example.COM/Path?A=1"),
+            vm.canonicalForMatch("HTTPS://example.com:443/Path?A=1#top"),
+        )
+        assertEquals(
+            vm.canonicalForMatch("http://Example.COM:80"),
+            vm.canonicalForMatch("http://example.com/"),
+        )
+        assertEquals(
+            vm.canonicalForMatch("https://[2001:DB8::1]:443?k=V"),
+            vm.canonicalForMatch("https://[2001:db8::1]/?k=V#frag"),
+        )
+        // Case-sensitive path and query parameters must remain distinct.
+        assertFalse(
+            vm.canonicalForMatch("https://example.com/Path?A=1") ==
+                vm.canonicalForMatch("https://example.com/path?a=1"),
+        )
+        // Non-default port must remain distinct from default port.
+        assertFalse(
+            vm.canonicalForMatch("https://example.com:8443/path") ==
+                vm.canonicalForMatch("https://example.com/path"),
+        )
+    }
+
+    @Test
+    fun onDownloadRequested_bypassesScanCache() = runTest(testDispatcher) {
+        var backendAction = ScanAction.ALLOW
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(
+                    resultFor(backendAction, if (backendAction == ScanAction.BLOCK) 95 else 0, url),
+                )
+            }),
+        )
+
+        // Prime cache with ALLOW verdict.
+        vm.submitAddress("https://dl.example/file.pdf")
+        advanceUntilIdle()
+        assertEquals(1, scanCount)
+
+        // Change backend verdict to BLOCK; download scan MUST bypass cache.
+        backendAction = ScanAction.BLOCK
+        vm.onDownloadRequested(
+            url = "https://dl.example/file.pdf",
+            contentDisposition = """attachment; filename="file.pdf"""",
+            mimeType = "application/pdf",
+        )
+        advanceUntilIdle()
+
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.blockedResult)
+        assertNull(vm.uiState.value.pendingDownload)
+    }
+
+    @Test
+    fun onRenderProcessGone_clearsApprovalsAndReturnsHome() = runTest(testDispatcher) {
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(resultFor(ScanAction.WARN, 40, url))
+            }),
+        )
+
+        vm.submitAddress("https://crash.example/page")
+        advanceUntilIdle()
+        vm.proceedPastWarning()
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished("https://crash.example/page", canGoBack = true, canGoForward = false)
+
+        vm.onRenderProcessGone(didCrash = true)
+        assertTrue(vm.uiState.value.isHome)
+        assertNull(vm.uiState.value.pendingLoad)
+        assertTrue(vm.uiState.value.isNoticeError)
+
+        // Previously approved WARN URL must require fresh scan after renderer crash.
+        assertTrue(vm.shouldInterceptNavigation("https://crash.example/page", isRedirect = false))
+        advanceUntilIdle()
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.pendingWarning)
+    }
+
+    @Test
+    fun onPageStartedIntercept_expiredActiveWarnDoesNotShortCircuitAndForcesRescan() = runTest(testDispatcher) {
+        var nowMs = 5_000L
+        var actionToReturn = ScanAction.WARN
+        var scanCount = 0
+        val vm = BrowserViewModel(
+            scanRepository = UrlScanRepository(api = { url, _ ->
+                scanCount++
+                UrlScanOutcome.Success(
+                    resultFor(actionToReturn, if (actionToReturn == ScanAction.BLOCK) 95 else 45, url),
+                )
+            }),
+            clockMs = { nowMs },
+        )
+
+        val targetUrl = "https://warn-onpagestarted.example/page"
+        vm.submitAddress(targetUrl)
+        advanceUntilIdle()
+        assertEquals(1, scanCount)
+        vm.proceedPastWarning()
+        advanceUntilIdle()
+        vm.consumePendingLoad(vm.uiState.value.pendingLoad!!.id)
+        vm.onPageFinished(targetUrl, canGoBack = false, canGoForward = false)
+
+        // Advance past TTL and change backend verdict to BLOCK; call onPageStartedIntercept directly.
+        nowMs += BrowserViewModel.WARN_APPROVAL_TTL_MS + 1_000L
+        actionToReturn = ScanAction.BLOCK
+        assertTrue(vm.onPageStartedIntercept(targetUrl))
+        advanceUntilIdle()
+
+        assertEquals(2, scanCount)
+        assertNotNull(vm.uiState.value.blockedResult)
+        assertNull(vm.uiState.value.pendingLoad)
+    }
+
     private fun resultFor(action: ScanAction, score: Int, url: String) = UrlScanResult(
         action = action,
         riskLevel = when (action) {

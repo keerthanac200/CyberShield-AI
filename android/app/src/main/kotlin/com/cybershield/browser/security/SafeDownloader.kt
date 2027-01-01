@@ -13,11 +13,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -250,11 +252,44 @@ internal suspend fun executeVerifiedDownload(
             }
 
             val writeResult = try {
-                resp.openInputStream().use { input ->
+                resp.openInputStream().use { rawInput ->
+                    val prefix = readSignaturePrefix(rawInput, 4)
+                    val disguisedZipPackage = DownloadPolicy.isDisguisedZipPackage(
+                        prefix = prefix,
+                        fileName = finalFileName,
+                        mimeType = finalMime,
+                    )
+                    if (disguisedZipPackage && !confirmedRiskyAlready) {
+                        val indicator = "File content matches ZIP/APK package signature (PK\\x03\\x04) " +
+                            "with non-package name or MIME type."
+                        val updatedScan = scanResult.copy(
+                            suspiciousIndicators = (scanResult.suspiciousIndicators + indicator).distinct(),
+                        )
+                        return SafeDownloadOutcome.NeedsConfirmation(
+                            PendingDownload(
+                                rawUrl = validatedUrl,
+                                sanitizedUrl = scanResult.sanitizedUrl.ifBlank {
+                                    UrlScanJson.redactForDisplay(validatedUrl)
+                                },
+                                fileName = finalFileName,
+                                sourceHost = hopSourceHost,
+                                mimeType = finalMime,
+                                isApkOrXapk = true,
+                                isRiskyExecutable = finalIsExec,
+                                scanResult = updatedScan,
+                            ),
+                        )
+                    }
+
+                    val replayInput = if (prefix.isEmpty()) {
+                        rawInput
+                    } else {
+                        SequenceInputStream(ByteArrayInputStream(prefix), rawInput)
+                    }
                     sink.writeStream(
                         fileName = finalFileName,
                         mimeType = finalMime,
-                        input = input,
+                        input = replayInput,
                         maxBytes = maxBytes,
                         onProgressCheck = onProgressCheck,
                     )
@@ -281,6 +316,40 @@ internal suspend fun executeVerifiedDownload(
             currentUrl = nextHopUrl
             hop++
         }
+    }
+}
+
+internal fun readSignaturePrefix(input: InputStream, maxPrefixBytes: Int): ByteArray {
+    val buffer = ByteArray(maxPrefixBytes)
+    var offset = 0
+    while (offset < maxPrefixBytes) {
+        val read = input.read(buffer, offset, maxPrefixBytes - offset)
+        if (read == -1) break
+        offset += read
+    }
+    return if (offset == buffer.size) buffer else buffer.copyOf(offset)
+}
+
+internal fun openConnectionWithSafeCleanup(
+    connection: HttpURLConnection,
+): DownloadResponse {
+    try {
+        val status = connection.responseCode
+        return object : DownloadResponse {
+            override val statusCode: Int = status
+            override val locationHeader: String? = connection.getHeaderField("Location")
+            override val contentDispositionHeader: String? =
+                connection.getHeaderField("Content-Disposition")
+            override val contentTypeHeader: String? = connection.contentType
+            override val contentLength: Long = connection.contentLengthLong
+            override fun openInputStream(): InputStream = connection.inputStream
+            override fun close() {
+                connection.disconnect()
+            }
+        }
+    } catch (t: Throwable) {
+        connection.disconnect()
+        throw t
     }
 }
 
@@ -352,20 +421,7 @@ object SafeDownloader {
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("Accept-Encoding", "identity")
             }
-            // Trigger connection and read headers before exposing body stream.
-            val status = connection.responseCode
-            return object : DownloadResponse {
-                override val statusCode: Int = status
-                override val locationHeader: String? = connection.getHeaderField("Location")
-                override val contentDispositionHeader: String? =
-                    connection.getHeaderField("Content-Disposition")
-                override val contentTypeHeader: String? = connection.contentType
-                override val contentLength: Long = connection.contentLengthLong
-                override fun openInputStream(): InputStream = connection.inputStream
-                override fun close() {
-                    connection.disconnect()
-                }
-            }
+            return openConnectionWithSafeCleanup(connection)
         }
     }
 

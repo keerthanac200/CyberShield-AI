@@ -69,6 +69,7 @@
     <string name="download_confirm_title">Confirm Download</string>
     <string name="label_file_name">File name</string>
     <string name="label_source_site">Source website</string>
+    <string name="label_mime_type">MIME type</string>
     <string name="label_download_url">Download URL</string>
     <string name="apk_security_warning">Android package files (APK/XAPK/APKS/APKM) can contain malware or steal OTPs and banking credentials. Only download from official, trusted sources. CyberShield Browser will NEVER install this file automatically.</string>
     <string name="executable_security_warning">This link points to an executable or script file that may be harmful. Download only if you trust the source completely.</string>
@@ -121,7 +122,7 @@
     <string name="settings_appearance_desc">Choose how CyberShield AI looks. Your selection is saved on this device.</string>
     <string name="settings_security_title">Browser Security</string>
     <string name="settings_privacy_title">Privacy &amp; Data Protection</string>
-    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting submitted links. The Android app submits URL scans and chatbot questions; message and screenshot analysis are available on the web app. Known sensitive patterns (such as query parameters, OTPs, passwords, PINs, CVVs, emails, phones, and UPI IDs) are redacted before Gemini processing or saving history, though pattern-based redaction cannot guarantee catching every personal detail. Each installation uses a random anonymous device UUID (not an account login).</string>
+    <string name="settings_privacy_body">CyberShield AI inspects URL structure statically without visiting submitted links. The Android app submits URL scans and chatbot questions; message and screenshot analysis are available on the web app. Known sensitive patterns (such as query parameters, OTPs, passwords, PINs, CVVs, emails, phones, and UPI IDs) are redacted before Gemini processing or saving history, though pattern-based redaction cannot guarantee catching every personal detail. Each installation authenticates with an anonymous server-issued session (not an account login). Access tokens are kept only in memory; the installation ID and refresh token are encrypted with Android Keystore (AES-256-GCM) and excluded from device backups. In the Privacy Centre you can clear local WebView browsing data, delete all saved server history, or reset your installation session.</string>
     <string name="privacy_centre_title">Privacy Centre</string>
     <string name="privacy_centre_subtitle">How CyberShield AI handles your data</string>
     <string name="action_open_privacy_centre">Open Privacy Centre</string>
@@ -137,6 +138,11 @@
     <string name="privacy_delete_all_confirm_body">This permanently removes all saved URL and analysis records for this device from the server. This action cannot be undone.</string>
     <string name="action_clear">Clear</string>
     <string name="action_delete_all">Delete All</string>
+    <string name="privacy_logout_session_title">Reset Installation Session</string>
+    <string name="privacy_logout_session_desc">Revokes the current server session and removes encrypted session credentials stored on this device via Android Keystore.</string>
+    <string name="action_logout_session">Reset Session</string>
+    <string name="privacy_logout_session_confirm_title">Reset installation session?</string>
+    <string name="privacy_logout_session_confirm_body">This signs out and revokes your current installation session and clears local encrypted credentials. Existing reports on the server will no longer be linked to the new session.</string>
     <string name="settings_about_title">About CyberShield AI</string>
     <string name="settings_about_body">CyberShield AI is a student-focused cyber safety browser built with Kotlin, Jetpack Compose, and Android WebView, connected to the CyberShield AI FastAPI analysis service.</string>
 </resources>

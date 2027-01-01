@@ -116,6 +116,11 @@ fun ApkDownloadDialog(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 DetailRow(
+                    label = stringResource(R.string.label_mime_type),
+                    value = download.mimeType.ifBlank { "Not specified" },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                DetailRow(
                     label = stringResource(R.string.label_download_url),
                     value = download.sanitizedUrl,
                 )

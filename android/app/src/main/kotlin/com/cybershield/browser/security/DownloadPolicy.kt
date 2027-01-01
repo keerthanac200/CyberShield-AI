@@ -37,8 +37,24 @@ sealed interface DownloadDecision {
  */
 object DownloadPolicy {
     const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+    const val APKM_MIME_TYPE = "application/vnd.apkm"
     private const val MAX_FILE_NAME_LENGTH = 100
     private val SAFE_FILE_NAME_REGEX = Regex("[^A-Za-z0-9._-]")
+    private val ZIP_LOCAL_FILE_SIGNATURE = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+    private val BENIGN_ZIP_DOCUMENT_EXTENSIONS = listOf(
+        ".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub",
+    )
+    private val BENIGN_ZIP_MIME_TYPES = setOf(
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/epub+zip",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.oasis.opendocument.text",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation",
+    )
     private val RISKY_EXECUTABLE_EXTENSIONS = listOf(
         ".exe", ".bat", ".cmd", ".scr", ".msi", ".ps1", ".vbs", ".jar", ".dll", ".sh",
     )
@@ -47,9 +63,36 @@ object DownloadPolicy {
     private val DISPOSITION_FILENAME_REGEX =
         Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
 
+    fun hasZipPackageSignature(prefix: ByteArray): Boolean =
+        prefix.size >= ZIP_LOCAL_FILE_SIGNATURE.size &&
+            prefix[0] == ZIP_LOCAL_FILE_SIGNATURE[0] &&
+            prefix[1] == ZIP_LOCAL_FILE_SIGNATURE[1] &&
+            prefix[2] == ZIP_LOCAL_FILE_SIGNATURE[2] &&
+            prefix[3] == ZIP_LOCAL_FILE_SIGNATURE[3]
+
+    fun isKnownBenignZipDocument(fileName: String, mimeType: String): Boolean {
+        val lowerName = fileName.lowercase()
+        val cleanMime = mimeType.substringBefore(';').trim().lowercase()
+        if (cleanMime in BENIGN_ZIP_MIME_TYPES &&
+            BENIGN_ZIP_DOCUMENT_EXTENSIONS.any { lowerName.endsWith(it) }
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Returns true when response bytes start with the ZIP/APK local file header
+     * (`PK\x03\x04`) and the file is NOT declared with a matching benign document
+     * or standard `.zip` MIME/extension pair (catches disguised APKs such as
+     * `update.bin`, `invoice.pdf`, or `application/octet-stream` payloads).
+     */
+    fun isDisguisedZipPackage(prefix: ByteArray, fileName: String, mimeType: String): Boolean =
+        hasZipPackageSignature(prefix) && !isKnownBenignZipDocument(fileName, mimeType)
+
     fun isApkOrXapk(url: String, fileName: String, mimeType: String): Boolean {
         val cleanMime = mimeType.substringBefore(';').trim().lowercase()
-        if (cleanMime == APK_MIME_TYPE) return true
+        if (cleanMime == APK_MIME_TYPE || cleanMime == APKM_MIME_TYPE) return true
         val lowerName = fileName.lowercase()
         if (lowerName.endsWith(".apk") ||
             lowerName.endsWith(".xapk") ||

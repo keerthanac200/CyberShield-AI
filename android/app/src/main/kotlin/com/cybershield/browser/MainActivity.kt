@@ -21,13 +21,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.cybershield.browser.data.AppThemeMode
-import com.cybershield.browser.data.ClientIdStore
 import com.cybershield.browser.data.HttpChatClient
 import com.cybershield.browser.data.HttpReportsClient
 import com.cybershield.browser.data.HttpUrlScannerClient
+import com.cybershield.browser.data.InstallationAuthManager
 import com.cybershield.browser.data.ReportsRepository
-import com.cybershield.browser.data.SharedPreferencesClientIdStore
 import com.cybershield.browser.data.SharedPreferencesThemeStore
 import com.cybershield.browser.data.ThemePreferenceStore
 import com.cybershield.browser.data.UrlScanRepository
@@ -39,8 +40,8 @@ import com.cybershield.browser.ui.theme.CyberShieldBrowserTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val clientIdStore: ClientIdStore by lazy {
-        SharedPreferencesClientIdStore(applicationContext)
+    private val authManager: InstallationAuthManager by lazy {
+        InstallationAuthManager.create(applicationContext, BuildConfig.API_BASE_URL)
     }
 
     private val themeStore: ThemePreferenceStore by lazy {
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
                     scanRepository = UrlScanRepository(
                         api = HttpUrlScannerClient(
                             endpointUrl = BuildConfig.URL_SCAN_ENDPOINT,
-                            clientIdProvider = clientIdStore::getClientId,
+                            accessTokenResultProvider = authManager::getAccessTokenResult,
                         ),
                     ),
                 ) as T
@@ -71,7 +72,7 @@ class MainActivity : ComponentActivity() {
                     repository = ReportsRepository(
                         api = HttpReportsClient(
                             baseUrl = BuildConfig.API_BASE_URL,
-                            clientIdProvider = clientIdStore::getClientId,
+                            accessTokenResultProvider = authManager::getAccessTokenResult,
                         ),
                     ),
                 ) as T
@@ -86,7 +87,6 @@ class MainActivity : ComponentActivity() {
                 return ChatViewModel(
                     api = HttpChatClient(
                         baseUrl = BuildConfig.API_BASE_URL,
-                        clientIdProvider = null,
                     ),
                 ) as T
             }
@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
         }
 
         var selectedTheme by mutableStateOf(themeStore.getThemeMode())
+        var isLoggingOutSession by mutableStateOf(false)
 
         setContent {
             CyberShieldBrowserTheme(themeMode = selectedTheme) {
@@ -126,6 +127,24 @@ class MainActivity : ComponentActivity() {
                             selectedTheme = mode
                         },
                         onRequestDefaultBrowser = ::requestDefaultBrowserRole,
+                        isLoggingOutSession = isLoggingOutSession,
+                        onLogoutSession = {
+                            if (!isLoggingOutSession) {
+                                isLoggingOutSession = true
+                                lifecycleScope.launch {
+                                    try {
+                                        val remoteRevoked = authManager.logout()
+                                        reportsViewModel.notifySessionLoggedOut(remoteRevoked)
+                                    } catch (_: Exception) {
+                                        reportsViewModel.notifySessionLogoutFailed(
+                                            "Unable to reset installation session.",
+                                        )
+                                    } finally {
+                                        isLoggingOutSession = false
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }

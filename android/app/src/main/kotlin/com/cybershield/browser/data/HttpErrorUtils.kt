@@ -10,8 +10,14 @@ import java.time.format.DateTimeFormatter
  * Never throws on malformed, negative, missing, or unreasonably large headers.
  */
 internal object HttpErrorUtils {
+    const val HTTP_UNAUTHORIZED = 401
+    const val HTTP_FORBIDDEN = 403
     const val HTTP_PAYLOAD_TOO_LARGE = 413
     const val HTTP_TOO_MANY_REQUESTS = 429
+    const val HTTP_INTERNAL_SERVER_ERROR = 500
+    const val HTTP_BAD_GATEWAY = 502
+    const val HTTP_SERVICE_UNAVAILABLE = 503
+    const val HTTP_GATEWAY_TIMEOUT = 504
     const val MAX_REASONABLE_RETRY_AFTER_SECONDS = 3600L
 
     /**
@@ -62,5 +68,40 @@ internal object HttpErrorUtils {
             }
         }
         return "$serviceName is temporarily rate-limited due to too many requests. $waitClause"
+    }
+
+    /**
+     * Returns a safe, user-friendly message for common authentication, rate-limit,
+     * and server error HTTP statuses without exposing internal details or tokens.
+     * Returns `null` for route-specific statuses (e.g., 404, 413, 422).
+     */
+    fun formatCommonHttpErrorMessage(
+        serviceName: String,
+        statusCode: Int,
+        retryAfterHeader: String? = null,
+        now: Instant = Instant.now(),
+    ): String? = when (statusCode) {
+        HTTP_UNAUTHORIZED ->
+            "Authentication expired or required for $serviceName. Please retry."
+
+        HTTP_FORBIDDEN ->
+            "Access to $serviceName was denied (HTTP 403). Please try again later."
+
+        HTTP_TOO_MANY_REQUESTS ->
+            formatRateLimitMessage(serviceName, retryAfterHeader, now)
+
+        HTTP_INTERNAL_SERVER_ERROR ->
+            "$serviceName encountered an internal server error (HTTP 500). Please try again later."
+
+        HTTP_BAD_GATEWAY ->
+            "$serviceName is temporarily unreachable (HTTP 502). Please try again shortly."
+
+        HTTP_SERVICE_UNAVAILABLE ->
+            "$serviceName is temporarily unavailable (HTTP 503). Please try again shortly."
+
+        HTTP_GATEWAY_TIMEOUT ->
+            "$serviceName timed out while responding (HTTP 504). Please try again."
+
+        else -> null
     }
 }

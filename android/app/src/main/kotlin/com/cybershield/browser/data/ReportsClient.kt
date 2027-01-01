@@ -1,5 +1,6 @@
 package com.cybershield.browser.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -55,16 +56,34 @@ interface ReportsApi {
 /**
  * Native HTTPS client for `/api/v1/reports` endpoints using `HttpURLConnection`.
  *
- * - Sends the installation's persistent `X-Client-Id` UUID on every request.
+ * - Authenticates via verified `Authorization: Bearer <access_token>` (never trusts `X-Client-Id`).
+ * - Retries once on HTTP 401 after requesting a token refresh.
  * - Strictly enforces HTTPS base URLs and bounded response sizes.
- * - Disables redirects and avoids logging request/response payloads.
+ * - Disables redirects and avoids logging request/response payloads or tokens.
  */
-class HttpReportsClient(
+class HttpReportsClient internal constructor(
     baseUrl: String,
-    private val clientIdProvider: () -> String,
+    private val accessTokenProvider: (suspend (forceRefresh: Boolean) -> String?)? = null,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+    private val accessTokenResultProvider: (suspend (forceRefresh: Boolean) -> AccessTokenResult)? = null,
+    internal val httpExecutor: ReportsHttpExecutor = DefaultReportsHttpExecutor,
 ) : ReportsApi {
+
+    constructor(
+        baseUrl: String,
+        accessTokenProvider: (suspend (forceRefresh: Boolean) -> String?)? = null,
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+        accessTokenResultProvider: (suspend (forceRefresh: Boolean) -> AccessTokenResult)? = null,
+    ) : this(
+        baseUrl = baseUrl,
+        accessTokenProvider = accessTokenProvider,
+        connectTimeoutMs = connectTimeoutMs,
+        readTimeoutMs = readTimeoutMs,
+        accessTokenResultProvider = accessTokenResultProvider,
+        httpExecutor = DefaultReportsHttpExecutor,
+    )
 
     private val normalizedBaseUrl = baseUrl.trim().trimEnd('/')
 
@@ -139,10 +158,28 @@ class HttpReportsClient(
         )
     }
 
+    private suspend fun resolveAccessToken(forceRefresh: Boolean): AccessTokenResult {
+        return try {
+            accessTokenResultProvider?.let { return it(forceRefresh) }
+            val legacyToken = accessTokenProvider?.invoke(forceRefresh)?.trim().orEmpty()
+            if (legacyToken.isNotEmpty()) {
+                AccessTokenResult.Available(legacyToken)
+            } else {
+                AccessTokenResult.Unauthorized()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            AccessTokenResult.Unavailable
+        }
+    }
+
     private suspend fun <T> executeJsonRequest(
         method: String,
         pathAndQuery: String,
         parser: (String) -> T?,
+        allowRefreshRetry: Boolean = true,
+        overrideAccessToken: String? = null,
     ): ReportsOutcome<T> = withContext(Dispatchers.IO) {
         if (!normalizedBaseUrl.startsWith("https://")) {
             return@withContext ReportsOutcome.Error(
@@ -151,18 +188,131 @@ class HttpReportsClient(
             )
         }
 
-        val clientId = clientIdProvider().trim()
-        if (canonicalizeUuid(clientId) == null) {
+        val accessToken = if (overrideAccessToken != null) {
+            overrideAccessToken
+        } else {
+            when (val tokenResult = resolveAccessToken(forceRefresh = false)) {
+                is AccessTokenResult.Available -> tokenResult.token.trim().takeIf(String::isNotEmpty)
+                    ?: return@withContext mapAccessTokenFailureToReportsOutcome(AccessTokenResult.Unauthorized())
+
+                else -> return@withContext mapAccessTokenFailureToReportsOutcome(tokenResult)
+            }
+        }
+
+        val response = try {
+            httpExecutor.execute(
+                url = "$normalizedBaseUrl$pathAndQuery",
+                method = method,
+                accessToken = accessToken,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+            )
+        } catch (_: SocketTimeoutException) {
+            return@withContext ReportsOutcome.Timeout(
+                "Reports request timed out. The server may be waking up—please retry.",
+            )
+        } catch (_: UnknownHostException) {
+            return@withContext ReportsOutcome.Offline(
+                "You appear to be offline. Connect to the internet to load saved reports.",
+            )
+        } catch (_: IOException) {
+            return@withContext ReportsOutcome.Offline(
+                "Unable to reach CyberShield reports service. Check your connection and retry.",
+            )
+        } catch (_: Exception) {
             return@withContext ReportsOutcome.Error(
                 httpCode = null,
-                message = "Invalid client identifier.",
+                message = "Unable to complete reports request right now.",
             )
         }
 
+        when (val statusCode = response.statusCode) {
+            HttpURLConnection.HTTP_OK -> {
+                val body = response.body
+                    ?: return@withContext ReportsOutcome.Error(
+                        httpCode = statusCode,
+                        message = "Received an unexpected response from the reports service.",
+                    )
+                val parsed = parser(body)
+                    ?: return@withContext ReportsOutcome.Error(
+                        httpCode = statusCode,
+                        message = "Received an unexpected response from the reports service.",
+                    )
+                ReportsOutcome.Success(parsed)
+            }
+
+            HttpURLConnection.HTTP_UNAUTHORIZED -> {
+                if (allowRefreshRetry) {
+                    return@withContext when (val refreshed = resolveAccessToken(forceRefresh = true)) {
+                        is AccessTokenResult.Available -> {
+                            val newToken = refreshed.token.trim()
+                            if (newToken.isEmpty()) {
+                                mapAccessTokenFailureToReportsOutcome(AccessTokenResult.Unauthorized())
+                            } else {
+                                executeJsonRequest(
+                                    method = method,
+                                    pathAndQuery = pathAndQuery,
+                                    parser = parser,
+                                    allowRefreshRetry = false,
+                                    overrideAccessToken = newToken,
+                                )
+                            }
+                        }
+
+                        else -> mapAccessTokenFailureToReportsOutcome(refreshed)
+                    }
+                }
+                mapReportsHttpError(statusCode, response.retryAfterHeader)
+            }
+
+            else -> mapReportsHttpError(statusCode, response.retryAfterHeader)
+        }
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+
+    private fun canonicalizeUuid(value: String): String? {
+        return try {
+            UUID.fromString(value.trim()).toString()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+        const val DEFAULT_READ_TIMEOUT_MS = 25_000
+        internal const val MAX_RESPONSE_BYTES = 256 * 1024
+    }
+}
+
+internal data class ReportsHttpResponse(
+    val statusCode: Int,
+    val body: String? = null,
+    val retryAfterHeader: String? = null,
+)
+
+internal fun interface ReportsHttpExecutor {
+    fun execute(
+        url: String,
+        method: String,
+        accessToken: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): ReportsHttpResponse
+}
+
+private object DefaultReportsHttpExecutor : ReportsHttpExecutor {
+    override fun execute(
+        url: String,
+        method: String,
+        accessToken: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): ReportsHttpResponse {
         var connection: HttpURLConnection? = null
         try {
-            val fullUrl = "$normalizedBaseUrl$pathAndQuery"
-            connection = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 doInput = true
                 doOutput = false
@@ -171,39 +321,16 @@ class HttpReportsClient(
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty(HttpUrlScannerClient.HEADER_CLIENT_ID, clientId)
+                setRequestProperty("Authorization", "Bearer $accessToken")
             }
-
-            when (val statusCode = connection.responseCode) {
-                HttpURLConnection.HTTP_OK -> {
-                    val body = readBoundedUtf8(connection.inputStream, MAX_RESPONSE_BYTES)
-                    val parsed = parser(body)
-                        ?: return@withContext ReportsOutcome.Error(
-                            httpCode = statusCode,
-                            message = "Received an unexpected response from the reports service.",
-                        )
-                    ReportsOutcome.Success(parsed)
-                }
-
-                else -> mapReportsHttpError(statusCode, connection.getHeaderField("Retry-After"))
+            val statusCode = connection.responseCode
+            val retryAfter = connection.getHeaderField("Retry-After")
+            val body = if (statusCode == HttpURLConnection.HTTP_OK) {
+                readBoundedUtf8(connection.inputStream, HttpReportsClient.MAX_RESPONSE_BYTES)
+            } else {
+                null
             }
-        } catch (_: SocketTimeoutException) {
-            ReportsOutcome.Timeout(
-                "Reports request timed out. The server may be waking up—please retry.",
-            )
-        } catch (_: UnknownHostException) {
-            ReportsOutcome.Offline(
-                "You appear to be offline. Connect to the internet to load saved reports.",
-            )
-        } catch (_: IOException) {
-            ReportsOutcome.Offline(
-                "Unable to reach CyberShield reports service. Check your connection and retry.",
-            )
-        } catch (_: Exception) {
-            ReportsOutcome.Error(
-                httpCode = null,
-                message = "Unable to complete reports request right now.",
-            )
+            return ReportsHttpResponse(statusCode = statusCode, body = body, retryAfterHeader = retryAfter)
         } finally {
             connection?.disconnect()
         }
@@ -226,22 +353,64 @@ class HttpReportsClient(
         }
         return output.toString(StandardCharsets.UTF_8.name())
     }
+}
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+internal fun mapAccessTokenFailureToReportsOutcome(
+    failure: AccessTokenResult,
+    now: java.time.Instant = java.time.Instant.now(),
+): ReportsOutcome<Nothing> = when (failure) {
+    AccessTokenResult.Offline -> ReportsOutcome.Offline(
+        "You appear to be offline. Connect to the internet to load saved reports.",
+    )
 
-    private fun canonicalizeUuid(value: String): String? {
-        return try {
-            UUID.fromString(value.trim()).toString()
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-    }
+    AccessTokenResult.Timeout -> ReportsOutcome.Timeout(
+        "Authentication timed out. The server may be waking up—please retry.",
+    )
 
-    companion object {
-        const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
-        const val DEFAULT_READ_TIMEOUT_MS = 25_000
-        private const val MAX_RESPONSE_BYTES = 256 * 1024
-    }
+    is AccessTokenResult.RateLimited -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_TOO_MANY_REQUESTS,
+        message = HttpErrorUtils.formatRateLimitMessage(
+            serviceName = "CyberShield authentication service",
+            retryAfterHeader = failure.retryAfterHeader,
+            now = now,
+        ),
+    )
+
+    is AccessTokenResult.ServiceUnavailable -> ReportsOutcome.ServiceUnavailable(
+        "Authentication service is temporarily unavailable (HTTP 503). Please try again shortly.",
+    )
+
+    is AccessTokenResult.ServerError -> ReportsOutcome.Error(
+        httpCode = failure.httpCode,
+        message = HttpErrorUtils.formatCommonHttpErrorMessage(
+            serviceName = "CyberShield authentication service",
+            statusCode = failure.httpCode,
+            now = now,
+        ) ?: "CyberShield authentication service returned HTTP ${failure.httpCode}.",
+    )
+
+    AccessTokenResult.Forbidden -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_FORBIDDEN,
+        message = HttpErrorUtils.formatCommonHttpErrorMessage(
+            serviceName = "CyberShield reports service",
+            statusCode = HttpErrorUtils.HTTP_FORBIDDEN,
+            now = now,
+        ) ?: "Access to CyberShield reports service was denied (HTTP 403).",
+    )
+
+    is AccessTokenResult.Unauthorized -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_UNAUTHORIZED,
+        message = "Your session expired. Please retry to start a new session.",
+    )
+
+    AccessTokenResult.Unavailable -> ReportsOutcome.ServiceUnavailable(
+        "Authentication service is temporarily unavailable. Please try again shortly.",
+    )
+
+    is AccessTokenResult.Available -> ReportsOutcome.Error(
+        httpCode = null,
+        message = "Unable to complete reports request right now.",
+    )
 }
 
 internal fun mapReportsHttpError(
@@ -254,16 +423,16 @@ internal fun mapReportsHttpError(
     )
 
     HttpURLConnection.HTTP_UNAVAILABLE -> ReportsOutcome.ServiceUnavailable(
-        "Report storage is temporarily unavailable. Please try again shortly.",
+        HttpErrorUtils.formatCommonHttpErrorMessage(
+            serviceName = "Report storage",
+            statusCode = HttpURLConnection.HTTP_UNAVAILABLE,
+            now = now,
+        ) ?: "Report storage is temporarily unavailable. Please try again shortly.",
     )
 
-    HttpErrorUtils.HTTP_TOO_MANY_REQUESTS -> ReportsOutcome.Error(
-        httpCode = HttpErrorUtils.HTTP_TOO_MANY_REQUESTS,
-        message = HttpErrorUtils.formatRateLimitMessage(
-            serviceName = "CyberShield reports service",
-            retryAfterHeader = retryAfterHeader,
-            now = now,
-        ),
+    HttpErrorUtils.HTTP_UNAUTHORIZED -> ReportsOutcome.Error(
+        httpCode = HttpErrorUtils.HTTP_UNAUTHORIZED,
+        message = "Your session expired. Please retry to start a new session.",
     )
 
     HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE -> ReportsOutcome.Error(
@@ -273,6 +442,11 @@ internal fun mapReportsHttpError(
 
     else -> ReportsOutcome.Error(
         httpCode = statusCode,
-        message = "Reports service returned HTTP $statusCode.",
+        message = HttpErrorUtils.formatCommonHttpErrorMessage(
+            serviceName = "CyberShield reports service",
+            statusCode = statusCode,
+            retryAfterHeader = retryAfterHeader,
+            now = now,
+        ) ?: "Reports service returned HTTP $statusCode.",
     )
 }

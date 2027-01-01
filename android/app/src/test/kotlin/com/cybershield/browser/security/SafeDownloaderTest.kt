@@ -10,7 +10,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class SafeDownloaderTest {
 
@@ -294,6 +297,87 @@ class SafeDownloaderTest {
         assertTrue(outcome is SafeDownloadOutcome.Blocked)
         assertFalse(connected)
         assertEquals(0, sink.writeCalls)
+    }
+
+    @Test
+    fun disguisedZipPayload_promptsConfirmationBeforeWritingBytes() = runTest {
+        val sink = RecordingSink()
+        val disguisedBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + "FAKE-APK-BODY".toByteArray()
+
+        val outcome = executeVerifiedDownload(
+            initialDownload = pending("https://safe.example/get", "update.bin"),
+            userConfirmed = false,
+            scanUrl = { url -> scanResult(url, ScanAction.ALLOW, 0) },
+            transport = {
+                FakeResponse(
+                    statusCode = 200,
+                    contentDispositionHeader = """attachment; filename="update.bin"""",
+                    contentTypeHeader = "application/octet-stream",
+                    body = disguisedBytes,
+                )
+            },
+            sink = sink,
+        )
+
+        assertTrue(outcome is SafeDownloadOutcome.NeedsConfirmation)
+        val confirm = (outcome as SafeDownloadOutcome.NeedsConfirmation).download
+        assertTrue(confirm.isApkOrXapk)
+        assertEquals("update.bin", confirm.fileName)
+        assertEquals("application/octet-stream", confirm.mimeType)
+        assertTrue(confirm.scanResult.suspiciousIndicators.any { it.contains("PK\\x03\\x04") })
+        assertEquals(0, sink.writeCalls)
+    }
+
+    @Test
+    fun benignDocxWithZipSignature_completesAndPreservesExactPrefixAndBodyBytes() = runTest {
+        val sink = RecordingSink()
+        val docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        val docxBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + "DOCX-PAYLOAD-BYTES-12345".toByteArray()
+
+        val outcome = executeVerifiedDownload(
+            initialDownload = pending("https://safe.example/notes.docx", "notes.docx"),
+            userConfirmed = false,
+            scanUrl = { url -> scanResult(url, ScanAction.ALLOW, 0) },
+            transport = {
+                FakeResponse(
+                    statusCode = 200,
+                    contentDispositionHeader = """attachment; filename="notes.docx"""",
+                    contentTypeHeader = docxMime,
+                    body = docxBytes,
+                )
+            },
+            sink = sink,
+        )
+
+        assertTrue(outcome is SafeDownloadOutcome.Completed)
+        assertEquals(1, sink.writeCalls)
+        assertEquals("notes.docx", sink.lastFileName)
+        assertTrue(docxBytes.contentEquals(sink.lastBytes))
+    }
+
+    @Test
+    fun openConnectionWithSafeCleanup_disconnectsWhenResponseCodeThrows() {
+        var disconnectCalls = 0
+        val failingConnection = object : HttpURLConnection(URL("https://example.com/file")) {
+            override fun connect() = Unit
+            override fun disconnect() {
+                disconnectCalls++
+            }
+            override fun usingProxy(): Boolean = false
+            override fun getResponseCode(): Int {
+                throw IOException("Simulated header failure")
+            }
+        }
+
+        var caught: IOException? = null
+        try {
+            openConnectionWithSafeCleanup(failingConnection)
+        } catch (e: IOException) {
+            caught = e
+        }
+
+        assertTrue(caught != null)
+        assertEquals(1, disconnectCalls)
     }
 
     private fun pending(

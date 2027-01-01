@@ -256,7 +256,8 @@ class SafeWebViewClient(
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         if (request == null) {
-            return false
+            // Fail closed when navigation metadata cannot be verified.
+            return true
         }
         return handleWebViewNavigationRequest(
             url = request.url?.toString(),

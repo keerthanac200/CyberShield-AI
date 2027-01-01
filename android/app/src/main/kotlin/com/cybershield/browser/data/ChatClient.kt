@@ -34,7 +34,6 @@ fun interface ChatApi {
  */
 class HttpChatClient(
     baseUrl: String,
-    private val clientIdProvider: (() -> String)? = null,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
 ) : ChatApi {
@@ -61,10 +60,6 @@ class HttpChatClient(
                 readTimeout = readTimeoutMs
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
-                val clientId = clientIdProvider?.invoke()?.trim().orEmpty()
-                if (clientId.isNotEmpty()) {
-                    setRequestProperty(HttpUrlScannerClient.HEADER_CLIENT_ID, clientId)
-                }
             }
 
             val payload = ChatJson.buildRequestJson(message, history)
@@ -137,15 +132,6 @@ internal fun mapChatHttpError(
     retryAfterHeader: String?,
     now: java.time.Instant = java.time.Instant.now(),
 ): ChatOutcome = when (statusCode) {
-    HttpErrorUtils.HTTP_TOO_MANY_REQUESTS -> ChatOutcome.Error(
-        HttpErrorUtils.HTTP_TOO_MANY_REQUESTS,
-        HttpErrorUtils.formatRateLimitMessage(
-            serviceName = "Cyber Safety Assistant",
-            retryAfterHeader = retryAfterHeader,
-            now = now,
-        ),
-    )
-
     HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE -> ChatOutcome.Error(
         HttpErrorUtils.HTTP_PAYLOAD_TOO_LARGE,
         "Your message and conversation history are too large to send. Please shorten your message or start a new chat.",
@@ -158,6 +144,11 @@ internal fun mapChatHttpError(
 
     else -> ChatOutcome.Error(
         statusCode,
-        "Cyber Safety Assistant returned HTTP $statusCode. Please try again.",
+        HttpErrorUtils.formatCommonHttpErrorMessage(
+            serviceName = "Cyber Safety Assistant",
+            statusCode = statusCode,
+            retryAfterHeader = retryAfterHeader,
+            now = now,
+        ) ?: "Cyber Safety Assistant returned HTTP $statusCode. Please try again.",
     )
 }

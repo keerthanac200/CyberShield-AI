@@ -185,4 +185,25 @@ class UrlPolicyTest {
         )
         assertEquals(1, mainFrameCalls)
     }
+
+    @Test
+    fun shouldOverrideUrlLoading_failsClosedWhenRequestIsNull() {
+        var callbackInvoked = false
+        val callbacks = object : SafeWebViewCallbacks {
+            override fun shouldInterceptNavigation(url: String, isRedirect: Boolean): Boolean {
+                callbackInvoked = true
+                return false
+            }
+            override fun onPageStartedIntercept(url: String): Boolean = false
+            override fun onPageFinished(url: String, canGoBack: Boolean, canGoForward: Boolean) = Unit
+            override fun onProgressChanged(progress: Int) = Unit
+            override fun onTitleChanged(title: String) = Unit
+            override fun onSslErrorBlocked(url: String, primaryError: Int) = Unit
+            override fun onLoadError(description: String, failingUrl: String) = Unit
+        }
+        val client = SafeWebViewClient(callbacks)
+
+        assertTrue(client.shouldOverrideUrlLoading(null, null as android.webkit.WebResourceRequest?))
+        assertFalse(callbackInvoked)
+    }
 }

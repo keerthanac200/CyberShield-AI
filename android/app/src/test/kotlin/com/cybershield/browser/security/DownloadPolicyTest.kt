@@ -155,6 +155,57 @@ class DownloadPolicyTest {
         )
     }
 
+    @Test
+    fun isApkOrXapk_detectsApkmMimeType() {
+        assertTrue(
+            DownloadPolicy.isApkOrXapk(
+                url = "https://example.com/download",
+                fileName = "bundle",
+                mimeType = DownloadPolicy.APKM_MIME_TYPE,
+            ),
+        )
+        assertTrue(
+            DownloadPolicy.isApkOrXapk(
+                url = "https://example.com/download",
+                fileName = "bundle",
+                mimeType = "application/vnd.apkm; charset=binary",
+            ),
+        )
+    }
+
+    @Test
+    fun zipSignatureDetection_flagsDisguisedPackagesAndAllowsBenignDocuments() {
+        val zipHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00)
+        val pdfHeader = "%PDF-1.7".toByteArray()
+
+        assertTrue(DownloadPolicy.hasZipPackageSignature(zipHeader))
+        assertFalse(DownloadPolicy.hasZipPackageSignature(pdfHeader))
+        assertFalse(DownloadPolicy.hasZipPackageSignature(byteArrayOf(0x50, 0x4B, 0x03)))
+
+        // Disguised APK payloads under non-package extension/MIME must be flagged.
+        assertTrue(
+            DownloadPolicy.isDisguisedZipPackage(zipHeader, "update.bin", "application/octet-stream"),
+        )
+        assertTrue(
+            DownloadPolicy.isDisguisedZipPackage(zipHeader, "invoice.pdf", "application/pdf"),
+        )
+        assertTrue(
+            DownloadPolicy.isDisguisedZipPackage(zipHeader, "evil.apk", "application/zip"),
+        )
+
+        // Legitimate ZIP-based documents with matching MIME types remain allowed.
+        val docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        assertTrue(DownloadPolicy.isKnownBenignZipDocument("report.docx", docxMime))
+        assertFalse(DownloadPolicy.isDisguisedZipPackage(zipHeader, "report.docx", docxMime))
+        assertTrue(DownloadPolicy.isKnownBenignZipDocument("archive.zip", "application/zip"))
+        assertFalse(DownloadPolicy.isDisguisedZipPackage(zipHeader, "archive.zip", "application/zip"))
+
+        // Mismatched MIME/extension must still be treated as disguised.
+        assertFalse(DownloadPolicy.isKnownBenignZipDocument("report.docx", "application/octet-stream"))
+        assertTrue(DownloadPolicy.isDisguisedZipPackage(zipHeader, "report.docx", "application/octet-stream"))
+        assertFalse(DownloadPolicy.isDisguisedZipPackage(pdfHeader, "invoice.pdf", "application/pdf"))
+    }
+
     private fun scanResult(action: ScanAction, score: Int) = UrlScanResult(
         action = action,
         riskLevel = "medium",

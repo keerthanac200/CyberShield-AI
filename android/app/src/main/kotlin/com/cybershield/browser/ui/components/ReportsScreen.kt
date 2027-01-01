@@ -347,13 +347,22 @@ private fun ReportsSummaryCard(summary: ReportSummary) {
                 SummaryStat("Messages", msgCount)
                 SummaryStat("Screenshots", shotCount)
             }
+            Spacer(modifier = Modifier.height(10.dp))
+            val averageRiskText = summary.averageRiskScore?.let {
+                String.format(java.util.Locale.US, "%.1f/100", it)
+            } ?: "—"
+            Text(
+                text = "${stringResource(R.string.stat_average_risk_score)}: $averageRiskText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (summary.byRiskLevel.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("critical", "high", "medium", "low").forEach { level ->
+                    listOf("critical", "high", "medium", "low", "unclassified").forEach { level ->
                         val count = summary.byRiskLevel[level] ?: 0
                         if (count > 0) {
                             val colors = riskChipColors(level)

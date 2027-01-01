@@ -455,6 +455,40 @@ class ReportsViewModel(
         }
     }
 
+    fun notifySessionLoggedOut(remoteRevoked: Boolean) {
+        _uiState.update { current ->
+            val msg = if (remoteRevoked) {
+                "Session signed out and revoked. A new anonymous session will start on the next scan."
+            } else {
+                "Local session credentials cleared, but server revocation could not be confirmed (check connection)."
+            }
+            current.copy(
+                items = emptyList(),
+                recentActivity = emptyList(),
+                totalCount = 0,
+                currentPage = 1,
+                totalPages = 0,
+                selectedReportId = null,
+                selectedDetail = null,
+                detailError = null,
+                detailOffline = false,
+                summary = null,
+                dashboardStats = null,
+                privacyStatusMessage = msg,
+                isPrivacyStatusError = !remoteRevoked,
+            )
+        }
+    }
+
+    fun notifySessionLogoutFailed(message: String) {
+        _uiState.update {
+            it.copy(
+                privacyStatusMessage = message.ifBlank { "Unable to reset installation session." },
+                isPrivacyStatusError = true,
+            )
+        }
+    }
+
     fun confirmBulkDelete() {
         if (_uiState.value.isBulkDeleting) return
         _uiState.update {

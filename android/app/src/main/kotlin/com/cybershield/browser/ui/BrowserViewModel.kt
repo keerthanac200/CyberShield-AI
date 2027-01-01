@@ -50,6 +50,7 @@ class BrowserViewModel(
     private val scanRepository: UrlScanRepository = UrlScanRepository(
         HttpUrlScannerClient(BuildConfig.URL_SCAN_ENDPOINT),
     ),
+    private val clockMs: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), SafeWebViewCallbacks {
 
     private val _uiState = MutableStateFlow(BrowserUiState())
@@ -63,7 +64,11 @@ class BrowserViewModel(
     private var nextLoadId: Long = 0L
     private var activeApprovedCanonical: String? = null
     private var oneTimeApprovedCanonical: String? = null
-    private val userConfirmedWarnCanonicals = HashSet<String>()
+    private val userConfirmedWarnCanonicals = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
+            return size > MAX_WARN_APPROVAL_ENTRIES
+        }
+    }
     private val sessionApprovedVerdicts = object : LinkedHashMap<String, Pair<ScanAction, Int?>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ScanAction, Int?>>?): Boolean {
             return size > MAX_SESSION_APPROVED_ENTRIES
@@ -168,7 +173,8 @@ class BrowserViewModel(
         }
 
         val canonical = canonicalForMatch(rawUrl)
-        userConfirmedWarnCanonicals.add(canonical)
+        pruneExpiredWarnApprovals()
+        userConfirmedWarnCanonicals[canonical] = clockMs() + WARN_APPROVAL_TTL_MS
         activeApprovedCanonical = canonical
         oneTimeApprovedCanonical = canonical
 
@@ -234,7 +240,7 @@ class BrowserViewModel(
         }
 
         downloadScanJob = viewModelScope.launch {
-            val scanResult = scanRepository.scanUrl(url, includeAi = false)
+            val scanResult = scanRepository.scanUrl(url, includeAi = false, bypassCache = true)
             val pending = PendingDownload(
                 rawUrl = url,
                 sanitizedUrl = scanResult.sanitizedUrl.ifBlank { UrlScanJson.redactForDisplay(url) },
@@ -621,10 +627,17 @@ class BrowserViewModel(
             oneTimeApprovedCanonical = null
             return false
         }
-        if (!isRedirect && (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals)) {
+        val wasActiveWarn = canonical == activeApprovedCanonical &&
+            _uiState.value.lastScanAction == ScanAction.WARN
+        val approvedWarn = isWarnApproved(canonical)
+        val activeWarnExpired = wasActiveWarn && !approvedWarn
+        if (activeWarnExpired) {
+            activeApprovedCanonical = null
+        }
+        if (!isRedirect && (canonical == activeApprovedCanonical || approvedWarn)) {
             return false
         }
-        if (isRedirect && (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals)) {
+        if (isRedirect && canonical == activeApprovedCanonical) {
             return false
         }
 
@@ -634,7 +647,7 @@ class BrowserViewModel(
         }
 
         clearPendingHistoryNavigation()
-        startScanAndNavigate(url, forceRescan = false)
+        startScanAndNavigate(url, forceRescan = isRedirect || activeWarnExpired)
         return true
     }
 
@@ -647,7 +660,14 @@ class BrowserViewModel(
         }
 
         val canonical = canonicalForMatch(url)
-        if (canonical == activeApprovedCanonical || canonical in userConfirmedWarnCanonicals) {
+        val wasActiveWarn = canonical == activeApprovedCanonical &&
+            _uiState.value.lastScanAction == ScanAction.WARN
+        val approvedWarn = isWarnApproved(canonical)
+        val activeWarnExpired = wasActiveWarn && !approvedWarn
+        if (activeWarnExpired) {
+            activeApprovedCanonical = null
+        }
+        if (canonical == activeApprovedCanonical || approvedWarn) {
             clearPendingHistoryNavigation()
             _uiState.update {
                 it.copy(
@@ -691,7 +711,7 @@ class BrowserViewModel(
         // Unscanned server-side/JS redirect or unapproved history URL: stop and scan first.
         clearPendingHistoryNavigation()
         if (canonical != activeScanCanonical || !_uiState.value.isScanning) {
-            startScanAndNavigate(url, forceRescan = false)
+            startScanAndNavigate(url, forceRescan = activeWarnExpired)
         }
         return true
     }
@@ -738,6 +758,9 @@ class BrowserViewModel(
         oneTimeApprovedCanonical = null
         userConfirmedWarnCanonicals.clear()
         sessionApprovedVerdicts.clear()
+        viewModelScope.launch {
+            scanRepository.clearCache()
+        }
         _uiState.update { state ->
             BrowserUiState(
                 isDefaultBrowser = state.isDefaultBrowser,
@@ -1112,25 +1135,107 @@ class BrowserViewModel(
         activeScanCanonical = null
     }
 
+    private fun isWarnApproved(canonical: String): Boolean {
+        pruneExpiredWarnApprovals()
+        val expiresAt = userConfirmedWarnCanonicals[canonical] ?: return false
+        return if (expiresAt > clockMs()) {
+            true
+        } else {
+            userConfirmedWarnCanonicals.remove(canonical)
+            false
+        }
+    }
+
+    private fun pruneExpiredWarnApprovals() {
+        val now = clockMs()
+        val iterator = userConfirmedWarnCanonicals.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value <= now) {
+                if (entry.key == activeApprovedCanonical && _uiState.value.lastScanAction == ScanAction.WARN) {
+                    activeApprovedCanonical = null
+                }
+                iterator.remove()
+            }
+        }
+    }
+
     /**
-     * Normalize empty path vs trailing slash (`https://google.com` == `https://google.com/`)
-     * so WebView canonicalizing the root URL does not trigger a duplicate scan.
+     * Normalize scheme/host casing, default ports (`:80` HTTP / `:443` HTTPS),
+     * empty path (`/`), and strip `#fragment`, while preserving case-sensitive
+     * userinfo, path, and query parameters so distinct URLs are never conflated.
      */
-    private fun canonicalForMatch(rawUrl: String): String {
+    internal fun canonicalForMatch(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         val schemeEnd = trimmed.indexOf("://")
         if (schemeEnd < 0) return trimmed
-        val afterScheme = schemeEnd + 3
-        val queryOrFrag = trimmed.indexOfAny(charArrayOf('?', '#'), startIndex = afterScheme)
-        val slash = trimmed.indexOf('/', startIndex = afterScheme)
-        return if (slash < 0 && queryOrFrag < 0) {
-            "$trimmed/"
-        } else {
-            trimmed
+        val scheme = trimmed.substring(0, schemeEnd).lowercase()
+        val afterScheme = trimmed.substring(schemeEnd + 3)
+        val withoutFragment = afterScheme.substringBefore('#')
+        val authorityEnd = withoutFragment.indexOfAny(charArrayOf('/', '?')).let {
+            if (it >= 0) it else withoutFragment.length
         }
+        val rawAuthority = withoutFragment.substring(0, authorityEnd)
+        val rest = withoutFragment.substring(authorityEnd)
+
+        val userInfoPrefix: String
+        val hostPort: String
+        val atIdx = rawAuthority.lastIndexOf('@')
+        if (atIdx >= 0) {
+            userInfoPrefix = rawAuthority.substring(0, atIdx + 1)
+            hostPort = rawAuthority.substring(atIdx + 1)
+        } else {
+            userInfoPrefix = ""
+            hostPort = rawAuthority
+        }
+
+        val normalizedHostPort = if (hostPort.startsWith('[')) {
+            val closeIdx = hostPort.indexOf(']')
+            if (closeIdx > 0) {
+                val host = hostPort.substring(0, closeIdx + 1).lowercase()
+                val portPart = hostPort.substring(closeIdx + 1)
+                val strippedPort = if (
+                    (scheme == "https" && portPart == ":443") ||
+                    (scheme == "http" && portPart == ":80")
+                ) {
+                    ""
+                } else {
+                    portPart
+                }
+                "$host$strippedPort"
+            } else {
+                hostPort.lowercase()
+            }
+        } else {
+            val colonIdx = hostPort.lastIndexOf(':')
+            if (colonIdx >= 0 && hostPort.indexOf(':') == colonIdx) {
+                val host = hostPort.substring(0, colonIdx).lowercase()
+                val portPart = hostPort.substring(colonIdx)
+                val strippedPort = if (
+                    (scheme == "https" && portPart == ":443") ||
+                    (scheme == "http" && portPart == ":80")
+                ) {
+                    ""
+                } else {
+                    portPart
+                }
+                "$host$strippedPort"
+            } else {
+                hostPort.lowercase()
+            }
+        }
+
+        val normalizedRest = when {
+            rest.isEmpty() -> "/"
+            rest.startsWith('?') -> "/$rest"
+            else -> rest
+        }
+        return "$scheme://$userInfoPrefix$normalizedHostPort$normalizedRest"
     }
 
     companion object {
         private const val MAX_SESSION_APPROVED_ENTRIES = 64
+        private const val MAX_WARN_APPROVAL_ENTRIES = 32
+        internal const val WARN_APPROVAL_TTL_MS = 10L * 60L * 1000L
     }
 }
