@@ -324,6 +324,7 @@ export default function ThreatDetectionPage() {
 
   const [detections, setDetections] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -362,6 +363,7 @@ export default function ThreatDetectionPage() {
 
     setLoading(true);
     setError('');
+    setSummaryError(false);
     if (clearCache) {
       detailGenerationRef.current += 1;
       if (detailAbortRef.current) {
@@ -409,10 +411,12 @@ export default function ThreatDetectionPage() {
         });
         if (!controller.signal.aborted) {
           setSummary(summaryResponse);
+          setSummaryError(false);
         }
       } catch (summaryErr) {
         if (controller.signal.aborted || summaryErr?.code === 'aborted') return;
         setSummary(null);
+        setSummaryError(true);
       }
     } catch (err) {
       if (controller.signal.aborted || err?.code === 'aborted') return;
@@ -420,6 +424,7 @@ export default function ThreatDetectionPage() {
       setTotal(0);
       setTotalPages(1);
       setSummary(null);
+      setSummaryError(false);
       setError(err?.message || 'Unable to load threat detections. Please try again.');
     } finally {
       if (listAbortRef.current === controller) {
@@ -602,30 +607,51 @@ export default function ThreatDetectionPage() {
         }
       />
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] px-4 py-3 text-[11.5px] font-medium tabular-nums text-[#334155]">
-        <span>{summaryCounts.totalCount} total</span>
-        {summaryCounts.criticalOrHigh !== null && (
-          <span className="text-[#872B2B]">
-            {summaryCounts.criticalOrHigh} critical/high
+      {summaryError && !error ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EBD9AE] bg-[#FDF8EC] px-4 py-3 text-[11.5px] font-medium text-[#6B4F10]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#826016]" aria-hidden="true" />
+            <span>Summary totals unavailable</span>
           </span>
-        )}
-        {summaryCounts.byType && typeof summaryCounts.byType.url === 'number' && (
-          <span className="text-[#475569]">{summaryCounts.byType.url} URL</span>
-        )}
-        {summaryCounts.byType && typeof summaryCounts.byType.message === 'number' && (
-          <span className="text-[#475569]">{summaryCounts.byType.message} message</span>
-        )}
-        {summaryCounts.byType && typeof summaryCounts.byType.screenshot === 'number' && (
-          <span className="text-[#475569]">
-            {summaryCounts.byType.screenshot} screenshot
-          </span>
-        )}
-        {severityFilter !== 'All' && (
-          <span className="text-[11px] font-normal text-[#64748B]">
-            Summary totals include all severities
-          </span>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={() => loadDetections()}
+            disabled={loading}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#EBD9AE] bg-white px-2.5 text-[11.5px] font-medium text-[#6B4F10] hover:bg-[#FDF3DC] disabled:opacity-50"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#E5E9F0] bg-[#F3F5F8] px-4 py-3 text-[11.5px] font-medium tabular-nums text-[#334155]">
+          <span>{summaryCounts.totalCount} total</span>
+          {summaryCounts.criticalOrHigh !== null && (
+            <span className="text-[#872B2B]">
+              {summaryCounts.criticalOrHigh} critical/high
+            </span>
+          )}
+          {summaryCounts.byType && typeof summaryCounts.byType.url === 'number' && (
+            <span className="text-[#475569]">{summaryCounts.byType.url} URL</span>
+          )}
+          {summaryCounts.byType && typeof summaryCounts.byType.message === 'number' && (
+            <span className="text-[#475569]">{summaryCounts.byType.message} message</span>
+          )}
+          {summaryCounts.byType && typeof summaryCounts.byType.screenshot === 'number' && (
+            <span className="text-[#475569]">
+              {summaryCounts.byType.screenshot} screenshot
+            </span>
+          )}
+          {severityFilter !== 'All' && (
+            <span className="text-[11px] font-normal text-[#64748B]">
+              Summary totals include all severities
+            </span>
+          )}
+        </div>
+      )}
 
       <section aria-labelledby="threat-listing-heading" className="cs-card overflow-hidden">
         <div className="space-y-3 border-b border-[#E5E9F0] px-5 py-4">

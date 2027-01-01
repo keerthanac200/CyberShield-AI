@@ -8,6 +8,8 @@ const REFRESH_TOKEN_STORAGE_KEY = 'cybershield_refresh_token';
 const ROTATED_FINGERPRINTS_STORAGE_KEY = 'cybershield_rotated_refresh_fingerprints';
 const REFRESH_LOCK_NAME = 'cybershield_auth_refresh';
 const AUTH_SYNC_CHANNEL_NAME = 'cybershield_auth_sync';
+// Matches the backend's maximum configurable AUTH_REFRESH_TOKEN_TTL_SECONDS (90 days).
+const MAX_FINGERPRINT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 let session = {
   installationId: null,
@@ -17,6 +19,8 @@ let session = {
 };
 
 let sessionGeneration = 0;
+let sessionInstanceId = 0;
+let lastNotifiedReplacedInstanceId = -1;
 let sessionPromise = null;
 let refreshPromise = null;
 let syncChannel = null;
@@ -25,6 +29,7 @@ let syncChannelMessageHandler = null;
 // Tracks non-reversible fingerprints of refresh tokens already rotated by
 // another same-origin tab (e.g., a duplicated tab sharing cloned sessionStorage).
 const rotatedTokenFingerprints = new Set();
+const sessionReplacedListeners = new Set();
 
 function readStoredRefreshToken() {
   try {
@@ -62,10 +67,11 @@ function removeLegacyClientId() {
 }
 
 /**
- * Compute a lightweight non-reversible fingerprint of a refresh token so
- * duplicate-tab notifications never broadcast or persist raw credentials.
+ * Compute the legacy 64-bit hash strictly for backward-compatible recognition
+ * of fingerprints already persisted in localStorage or broadcast by older tabs.
+ * Never used when creating new persisted entries.
  */
-function fingerprintToken(token) {
+function legacyFingerprintToken(token) {
   let h1 = 0xdeadbeef ^ token.length;
   let h2 = 0x41c6ce57 ^ token.length;
   for (let i = 0; i < token.length; i += 1) {
@@ -82,6 +88,62 @@ function fingerprintToken(token) {
   return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0)
     .toString(16)
     .padStart(8, '0')}`;
+}
+
+function createRefreshCryptoUnavailableError() {
+  const error = new Error(
+    'Unable to safely refresh session because Web Crypto SHA-256 is unavailable.'
+  );
+  error.code = 'refresh_crypto_unavailable';
+  return error;
+}
+
+/**
+ * Compute a SHA-256 hexadecimal fingerprint (64 lowercase hex characters)
+ * so duplicate-tab notifications and localStorage never hold raw credentials.
+ * Fails closed when Web Crypto SHA-256 is unavailable.
+ */
+async function fingerprintToken(token) {
+  const subtle = globalThis.crypto?.subtle;
+  if (typeof subtle?.digest !== 'function' || typeof TextEncoder !== 'function') {
+    throw createRefreshCryptoUnavailableError();
+  }
+  try {
+    const encoded = new TextEncoder().encode(token);
+    const digest = await subtle.digest('SHA-256', encoded);
+    const bytes = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  } catch {
+    throw createRefreshCryptoUnavailableError();
+  }
+}
+
+export function onSessionReplaced(listener) {
+  if (typeof listener !== 'function') {
+    throw new TypeError('Session replacement listener must be a function.');
+  }
+  sessionReplacedListeners.add(listener);
+  return () => {
+    sessionReplacedListeners.delete(listener);
+  };
+}
+
+function emitSessionReplaced(reason, replacedInstanceId) {
+  if (lastNotifiedReplacedInstanceId === replacedInstanceId) {
+    return;
+  }
+  lastNotifiedReplacedInstanceId = replacedInstanceId;
+  for (const listener of Array.from(sessionReplacedListeners)) {
+    try {
+      listener({ reason });
+    } catch {
+      // Never allow listener failures to break authentication flows.
+    }
+  }
 }
 
 function recordRotatedFingerprint(fingerprint) {
@@ -122,7 +184,7 @@ function getSharedLocalStorage() {
   return storage;
 }
 
-function readPersistedRotatedFingerprints() {
+function readPersistedRotatedFingerprints(now = Date.now()) {
   const storage = getSharedLocalStorage();
   let raw;
   try {
@@ -146,18 +208,53 @@ function readPersistedRotatedFingerprints() {
     throw createRefreshHistoryCorruptedError();
   }
 
-  const deduped = [];
-  const seen = new Set();
+  const byFingerprint = new Map();
   for (const entry of parsed) {
-    if (typeof entry !== 'string' || entry.trim().length === 0) {
+    let fp;
+    let exp;
+    if (typeof entry === 'string') {
+      if (entry.trim().length === 0) {
+        throw createRefreshHistoryCorruptedError();
+      }
+      // Migrate legacy string entries conservatively with a full 90-day TTL
+      // so no previously persisted unexpired fingerprint is ever dropped.
+      fp = entry;
+      exp = now + MAX_FINGERPRINT_TTL_MS;
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      if (
+        typeof entry.fp !== 'string' ||
+        entry.fp.trim().length === 0 ||
+        typeof entry.exp !== 'number' ||
+        !Number.isFinite(entry.exp) ||
+        entry.exp <= 0
+      ) {
+        throw createRefreshHistoryCorruptedError();
+      }
+      fp = entry.fp;
+      exp = entry.exp;
+    } else {
       throw createRefreshHistoryCorruptedError();
     }
-    if (!seen.has(entry)) {
-      seen.add(entry);
-      deduped.push(entry);
+
+    if (exp <= now) {
+      continue;
+    }
+
+    const existingExp = byFingerprint.get(fp);
+    if (existingExp === undefined || exp > existingExp) {
+      byFingerprint.set(fp, exp);
     }
   }
+
+  const deduped = [];
+  for (const [fp, exp] of byFingerprint.entries()) {
+    deduped.push({ fp, exp });
+  }
   return deduped;
+}
+
+function hasPersistedFingerprint(entries, fingerprint) {
+  return entries.some((entry) => entry.fp === fingerprint);
 }
 
 function writePersistedRotatedFingerprints(fingerprints) {
@@ -169,12 +266,12 @@ function writePersistedRotatedFingerprints(fingerprints) {
   }
 }
 
-function persistRotatedFingerprint(fingerprint) {
+function persistRotatedFingerprint(fingerprint, now = Date.now()) {
   if (typeof fingerprint !== 'string' || !fingerprint) return;
-  const current = readPersistedRotatedFingerprints();
-  const next = current.includes(fingerprint)
+  const current = readPersistedRotatedFingerprints(now);
+  const next = hasPersistedFingerprint(current, fingerprint)
     ? current
-    : [...current, fingerprint];
+    : [...current, { fp: fingerprint, exp: now + MAX_FINGERPRINT_TTL_MS }];
   writePersistedRotatedFingerprints(next);
 }
 
@@ -182,9 +279,9 @@ function releaseReservedFingerprint(fingerprint) {
   if (typeof fingerprint !== 'string' || !fingerprint) return;
   try {
     const current = readPersistedRotatedFingerprints();
-    if (!current.includes(fingerprint)) return;
+    if (!hasPersistedFingerprint(current, fingerprint)) return;
     writePersistedRotatedFingerprints(
-      current.filter((entry) => entry !== fingerprint)
+      current.filter((entry) => entry.fp !== fingerprint)
     );
   } catch {
     // Fail closed if shared storage cannot be updated; never mask the original
@@ -263,15 +360,15 @@ export function closeAuthSyncChannel() {
   }
 }
 
-function notifyTokenRotated(consumedRefreshToken) {
-  if (!syncChannel || typeof consumedRefreshToken !== 'string' || !consumedRefreshToken) {
+function notifyTokenRotated(fingerprint) {
+  if (!syncChannel || typeof fingerprint !== 'string' || !fingerprint) {
     return;
   }
 
   try {
     syncChannel.postMessage({
       type: 'token_rotated',
-      fingerprint: fingerprintToken(consumedRefreshToken),
+      fingerprint,
     });
   } catch {
     // Ignore BroadcastChannel errors in restricted environments.
@@ -435,6 +532,7 @@ function saveSession(data, expectedGeneration) {
     throw error;
   }
 
+  sessionInstanceId += 1;
   session = {
     installationId: data.installation_id,
     accessToken: data.access_token,
@@ -501,7 +599,6 @@ export async function refreshSession(options = {}) {
 
   const generation = sessionGeneration;
   const currentRefreshToken = session.refreshToken;
-  const currentFingerprint = fingerprintToken(currentRefreshToken);
 
   const currentPromise = runWithRefreshLock(async () => {
     if (generation !== sessionGeneration) {
@@ -517,15 +614,22 @@ export async function refreshSession(options = {}) {
       return session.accessToken;
     }
 
+    const now = Date.now();
+    const currentFingerprint = await fingerprintToken(currentRefreshToken);
+    const currentLegacyFingerprint = legacyFingerprintToken(currentRefreshToken);
+
     // Read shared synchronous localStorage inside the exclusive Web Lock so a
     // tab acquiring the lock before async BroadcastChannel delivery still sees
-    // fingerprints rotated by another same-origin tab. Fail closed if shared
-    // storage cannot be read or written.
-    const persistedFingerprints = readPersistedRotatedFingerprints();
-    if (
+    // fingerprints rotated by another same-origin tab (both new SHA-256 and
+    // migrated legacy 64-bit hashes). Fail closed if shared storage cannot be
+    // read or written.
+    const persistedFingerprints = readPersistedRotatedFingerprints(now);
+    const alreadyRotated =
       rotatedTokenFingerprints.has(currentFingerprint) ||
-      persistedFingerprints.includes(currentFingerprint)
-    ) {
+      rotatedTokenFingerprints.has(currentLegacyFingerprint) ||
+      hasPersistedFingerprint(persistedFingerprints, currentFingerprint) ||
+      hasPersistedFingerprint(persistedFingerprints, currentLegacyFingerprint);
+    if (alreadyRotated) {
       recordRotatedFingerprint(currentFingerprint);
       if (session.refreshToken === currentRefreshToken) {
         clearSession();
@@ -548,12 +652,15 @@ export async function refreshSession(options = {}) {
       throw offlineError;
     }
 
-    // Write-ahead reservation: persist the fingerprint in shared localStorage
-    // BEFORE consuming the rotating refresh token on the backend. This verifies
-    // actual capacity for the new entry and ensures stale tabs see the
-    // fingerprint even if the response is lost, times out, fails to parse,
-    // returns an ambiguous HTTP 5xx, or fails post-rotation storage persistence.
-    const reservedFingerprints = [...persistedFingerprints, currentFingerprint];
+    // Write-ahead reservation: persist the SHA-256 fingerprint and 90-day expiry
+    // in shared localStorage BEFORE consuming the rotating refresh token on the
+    // backend. This verifies actual capacity for the new entry and ensures stale
+    // tabs see the fingerprint even if the response is lost, times out, fails to
+    // parse, returns an ambiguous HTTP 5xx, or fails post-rotation persistence.
+    const reservedFingerprints = [
+      ...persistedFingerprints,
+      { fp: currentFingerprint, exp: now + MAX_FINGERPRINT_TTL_MS },
+    ];
     writePersistedRotatedFingerprints(reservedFingerprints);
 
     try {
@@ -569,7 +676,7 @@ export async function refreshSession(options = {}) {
 
       const accessToken = saveSession(data, generation);
       try {
-        persistRotatedFingerprint(currentFingerprint);
+        persistRotatedFingerprint(currentFingerprint, now);
       } catch (persistError) {
         // Post-rotation persistence failed after the backend already consumed
         // currentRefreshToken. Record locally and notify peers as
@@ -577,10 +684,10 @@ export async function refreshSession(options = {}) {
         // The pre-flight write-ahead reservation already placed the
         // fingerprint in shared localStorage unless external eviction occurred.
         recordRotatedFingerprint(currentFingerprint);
-        notifyTokenRotated(currentRefreshToken);
+        notifyTokenRotated(currentFingerprint);
         throw persistError;
       }
-      notifyTokenRotated(currentRefreshToken);
+      notifyTokenRotated(currentFingerprint);
       return accessToken;
     } catch (error) {
       if (generation === sessionGeneration) {
@@ -612,6 +719,7 @@ export async function refreshSession(options = {}) {
 
 export async function getValidAccessToken() {
   const generation = sessionGeneration;
+  const currentInstanceId = sessionInstanceId;
 
   if (!session.accessToken) {
     if (session.refreshToken) {
@@ -624,7 +732,14 @@ export async function getValidAccessToken() {
             error?.status === 403 ||
             error?.code === 'stale_refresh_token')
         ) {
-          return createSession();
+          const reason = error?.code === 'stale_refresh_token'
+            ? 'stale_refresh_token'
+            : 'expired_or_revoked';
+          const newAccessToken = await createSession();
+          if (generation === sessionGeneration) {
+            emitSessionReplaced(reason, currentInstanceId);
+          }
+          return newAccessToken;
         }
         throw error;
       }
@@ -655,7 +770,14 @@ export async function getValidAccessToken() {
         error?.status === 403 ||
         error?.code === 'stale_refresh_token')
     ) {
-      return createSession();
+      const reason = error?.code === 'stale_refresh_token'
+        ? 'stale_refresh_token'
+        : 'expired_or_revoked';
+      const newAccessToken = await createSession();
+      if (generation === sessionGeneration) {
+        emitSessionReplaced(reason, currentInstanceId);
+      }
+      return newAccessToken;
     }
 
     throw error;
